@@ -121,6 +121,7 @@ export class RssWorkerService implements BeforeApplicationShutdown {
           queryId: query.id,
           articles: poll.articles.length,
           unresolved: poll.unresolved,
+          filteredByDate: poll.filteredByDate,
         });
         const saved = await this.repository.saveSuccess(query, poll, interval);
         this.logger.log({
@@ -132,6 +133,7 @@ export class RssWorkerService implements BeforeApplicationShutdown {
           created: saved.created,
           linked: saved.linked,
           unresolved: poll.unresolved,
+          filteredByDate: poll.filteredByDate,
         });
       } catch (error) {
         if (this.abort.signal.aborted) break;

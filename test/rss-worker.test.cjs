@@ -39,21 +39,33 @@ const query = (extra) => ({
   isCore: true,
   ...extra,
 });
+const recentPubDate = () => new Date(Date.now() - 60_000).toUTCString();
+const feedItem = (link, pubDate = recentPubDate()) =>
+  `<item><title>Article title</title><link>${link.replaceAll('&', '&amp;')}</link>${pubDate === null ? '' : `<pubDate>${pubDate}</pubDate>`}<source>Publisher</source></item>`;
 const feed = (links) =>
-  `<rss><channel>${links.map((link) => `<item><title>Article title</title><link>${link.replaceAll('&', '&amp;')}</link><pubDate>Mon, 23 Nov 2026 10:00:00 GMT</pubDate><source>Publisher</source></item>`).join('')}</channel></rss>`;
+  `<rss><channel>${links.map((link) => feedItem(link)).join('')}</channel></rss>`;
 const googleUrl =
   'https://news.google.com/rss/articles/CBMiABCDEFGHIJKLMNOP1234567890';
 const publisherUrl =
   'https://publisher.example/article?id=7&utm_source=google#section';
-const emptyPoll = { returned: 0, unresolved: 0, httpStatus: 200, articles: [] };
+const emptyPoll = {
+  returned: 0,
+  filteredByDate: 0,
+  unresolved: 0,
+  httpStatus: 200,
+  articles: [],
+};
 
 test('worker configuration defaults and validation require article LLM credentials, not API auth', () => {
   const settings = readRssWorkerConfig({});
   assert.equal(settings.RSS_CORE_INTERVAL_MS, 30 * 60 * 1000);
   assert.equal(settings.RSS_SUPPLEMENTAL_INTERVAL_MS, 3 * 60 * 60 * 1000);
   assert.equal(settings.RSS_WORKER_BATCH_SIZE, 5);
+  assert.equal(settings.RSS_ARTICLE_MAX_AGE_HOURS, 24);
   assert.throws(() => readRssWorkerConfig({ RSS_SOURCE_MIN_INTERVAL_MS: 0 }));
   assert.throws(() => readRssWorkerConfig({ RSS_RETRY_MAX_MS: 1 }));
+  assert.throws(() => readRssWorkerConfig({ RSS_ARTICLE_MAX_AGE_HOURS: 0 }));
+  assert.throws(() => readRssWorkerConfig({ RSS_ARTICLE_MAX_AGE_HOURS: 8761 }));
   assert.throws(() =>
     readRssWorkerConfig({ GOOGLE_NEWS_RSS_URL: 'file:///tmp/feed.xml' }),
   );
@@ -116,16 +128,46 @@ test('RSS adapter builds locale/query, deduplicates originals and never fetches 
   assert.equal(requested.searchParams.get('q'), query().queryText);
   assert.equal(requested.searchParams.get('hl'), 'en-US');
   assert.equal(result.returned, 4);
+  assert.equal(result.filteredByDate, 0);
   assert.equal(result.unresolved, 2);
   assert.equal(result.articles.length, 1);
   assert.equal(
     result.articles[0].canonicalUrl,
     'https://publisher.example/article?id=7',
   );
-  assert.equal(
-    result.articles[0].publishedAt.toISOString(),
-    '2026-11-23T10:00:00.000Z',
+  assert.ok(Date.now() - result.articles[0].publishedAt.getTime() < 120_000);
+});
+
+test('RSS adapter drops stale items and items without a valid pubDate before resolving links', async (t) => {
+  const settings = config({ RSS_ARTICLE_MAX_AGE_HOURS: 24 });
+  const gate = new SourceRequestGate(settings);
+  t.after(() => gate.stop());
+  let resolutionCalls = 0;
+  const adapter = new GoogleNewsRssAdapter(settings, gate, {
+    async resolveMany() {
+      resolutionCalls++;
+      return [];
+    },
+  });
+  const fresh = new Date(Date.now() - 23 * 60 * 60 * 1000).toUTCString();
+  const stale = new Date(Date.now() - 25 * 60 * 60 * 1000).toUTCString();
+  t.mock.method(
+    globalThis,
+    'fetch',
+    async () =>
+      new Response(
+        `<rss><channel>${feedItem('https://publisher.example/fresh', fresh)}${feedItem(googleUrl, stale)}${feedItem(googleUrl, null)}</channel></rss>`,
+      ),
   );
+  const result = await adapter.poll(query());
+  assert.equal(result.returned, 3);
+  assert.equal(result.filteredByDate, 2);
+  assert.equal(result.unresolved, 0);
+  assert.deepEqual(
+    result.articles.map(({ canonicalUrl }) => canonicalUrl),
+    ['https://publisher.example/fresh'],
+  );
+  assert.equal(resolutionCalls, 0);
 });
 
 test('source gate serializes concurrent requests and enforces a shared interval', async (t) => {

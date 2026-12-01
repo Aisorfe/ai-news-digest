@@ -131,20 +131,35 @@ export class GoogleNewsRssAdapter {
         response.status,
       );
     }
+    const cutoff =
+      Date.now() - this.settings.RSS_ARTICLE_MAX_AGE_HOURS * 60 * 60 * 1000;
+    const missingPubDate = items.filter((item) => !item.publishedAt).length;
+    const stalePubDate = items.filter(
+      (item) => item.publishedAt && item.publishedAt.getTime() < cutoff,
+    ).length;
+    const eligibleItems = items.filter(
+      (item) => item.publishedAt && item.publishedAt.getTime() >= cutoff,
+    );
+    const filteredByDate = missingPubDate + stalePubDate;
     const articles = new Map<string, RssPollResult['articles'][number]>();
     this.logger.log({
       event: 'rss_feed_received',
       queryId: query.id,
       returned: items.length,
+      eligible: eligibleItems.length,
+      filteredByDate,
+      missingPubDate,
+      stalePubDate,
+      cutoff: new Date(cutoff).toISOString(),
     });
     let unresolved = 0;
-    for (const [index, item] of items.entries()) {
+    for (const [index, item] of eligibleItems.entries()) {
       if (index % 10 === 0) {
         this.logger.log({
           event: 'rss_links_resolving',
           queryId: query.id,
           processed: index,
-          total: items.length,
+          total: eligibleItems.length,
         });
       }
       let original: string | undefined;
@@ -212,13 +227,15 @@ export class GoogleNewsRssAdapter {
     this.logger.log({
       event: 'rss_links_resolved',
       queryId: query.id,
-      processed: items.length,
+      processed: eligibleItems.length,
       originals: articles.size,
       unresolved,
+      filteredByDate,
     });
     return {
       httpStatus: response.status,
       returned: items.length,
+      filteredByDate,
       unresolved,
       articles: [...articles.values()],
     };

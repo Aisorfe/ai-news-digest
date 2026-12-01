@@ -444,6 +444,13 @@ RSS, Google News RPC и каждый redirect внутри источника п
 Сам RSS-цикл не запускает браузер, Readability, LLM, эмбеддинги или сборку событий.
 Извлечение текста выполняет независимый цикл обработки статей, описанный ниже.
 
+До раскрытия ссылок адаптер проверяет `pubDate`. Публикации без валидной даты и
+публикации старше `RSS_ARTICLE_MAX_AGE_HOURS` (по умолчанию последние 24 часа)
+пропускаются, поэтому на них не расходуются запросы к Google News resolver. В
+логах `rss_feed_received`, `rss_links_resolved`, `rss_poll_saving` и `rss_poll`
+выводится `filteredByDate`; первый лог дополнительно разделяет
+`missingPubDate` и `stalePubDate` и показывает рассчитанный `cutoff`.
+
 URL оригинала нормализуется: стандартная нормализация URL/hostname/default port,
 удаление fragment и известных tracking-параметров (`utm_*`, `fbclid`, `gclid` и др.),
 сортировка query-параметров. Значимые параметры, например `id`, сохраняются.
@@ -487,6 +494,7 @@ Google/consent URL, отсутствующие и нераскрытые ссы�
 | `RSS_WORKER_BATCH_SIZE`        |          `5` |
 | `RSS_WORKER_CYCLE_MS`          |       `5000` |
 | `RSS_SOURCE_MIN_INTERVAL_MS`   |       `1000` |
+| `RSS_ARTICLE_MAX_AGE_HOURS`    |         `24` |
 | `RSS_RETRY_BASE_MS`            |      `60000` |
 | `RSS_RETRY_MAX_MS`             |    `3600000` |
 | `RSS_TIMEOUT_MS`               |      `15000` |

@@ -25,7 +25,8 @@ const denied = (error) =>
   ['EPERM', 'EACCES'].includes(error.code) || error.errors?.some(denied);
 
 function xml(links) {
-  return `<rss version="2.0"><channel>${links.map((link) => `<item><title>A Utah story</title><link>${link.replaceAll('&', '&amp;')}</link><pubDate>Mon, 23 Nov 2026 10:00:00 GMT</pubDate><source>Test publisher</source></item>`).join('')}</channel></rss>`;
+  const pubDate = new Date(Date.now() - 60_000).toUTCString();
+  return `<rss version="2.0"><channel>${links.map((link) => `<item><title>A Utah story</title><link>${link.replaceAll('&', '&amp;')}</link><pubDate>${pubDate}</pubDate><source>Test publisher</source></item>`).join('')}</channel></rss>`;
 }
 
 test(

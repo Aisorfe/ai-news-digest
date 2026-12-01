@@ -17,6 +17,7 @@ export interface DiscoveredArticle {
 export interface RssPollResult {
   httpStatus: number;
   returned: number;
+  filteredByDate: number;
   unresolved: number;
   articles: DiscoveredArticle[];
 }
