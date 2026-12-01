@@ -145,8 +145,8 @@ test(
           assert.deepEqual(await counts(), {
             topics: 1,
             subscriptions: 1,
-            queries: 12,
-            links: 12,
+            queries: 5,
+            links: 5,
           });
           const stored = (
             await pool.query(
@@ -179,7 +179,7 @@ test(
                 )
               ).rows[0].count,
             ),
-            3,
+            2,
           );
         },
       );
@@ -200,8 +200,8 @@ test(
           assert.deepEqual(await counts(), {
             topics: 1,
             subscriptions: 1,
-            queries: 12,
-            links: 12,
+            queries: 5,
+            links: 5,
           });
         },
       );
@@ -221,8 +221,8 @@ test(
           assert.deepEqual(await counts(), {
             topics: 2,
             subscriptions: 2,
-            queries: 12,
-            links: 24,
+            queries: 5,
+            links: 10,
           });
         },
       );

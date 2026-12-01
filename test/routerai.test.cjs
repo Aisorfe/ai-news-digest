@@ -206,8 +206,8 @@ test('RouterAI output passes through HTTP domain validation before persistence',
     },
     async create(_userId, text, plan) {
       writes++;
-      assert.equal(plan.queries.length, 12);
-      assert.equal(plan.queries.filter((q) => q.priority === 'core').length, 3);
+      assert.equal(plan.queries.length, 5);
+      assert.equal(plan.queries.filter((q) => q.priority === 'core').length, 2);
       return {
         created: true,
         topic: { id: 'new-topic', text, createdAt: new Date('2026-01-01') },
@@ -230,7 +230,7 @@ test('RouterAI output passes through HTTP domain validation before persistence',
   assert.equal((await send()).status, 502);
   assert.equal(writes, 0);
   result = structuredClone(MOCK_TOPIC_PLAN);
-  result.queries[3].text = 'UTAH CRIME NEWS';
+  result.queries[2].text = 'UTAH CRIME NEWS';
   assert.equal((await send()).status, 502);
   assert.equal(writes, 0);
   result = MOCK_TOPIC_PLAN;

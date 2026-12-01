@@ -10,8 +10,8 @@ Return only one JSON object, without markdown, explanations or code fences, with
   }
 }
 Rules:
-- Produce 10 to 15 distinct, useful English-language search queries. Use Latin-script spellings of place and person names.
-- Exactly 3 queries must have priority "core". All remaining queries must have priority "supplemental". Do not return other priority values.
+- Produce exactly 5 distinct, useful English-language search queries. Use Latin-script spellings of place and person names.
+- Exactly 2 queries must have priority "core". The remaining 3 queries must have priority "supplemental". Do not return other priority values.
 - Queries must remain distinct after Unicode NFKC normalization, trimming, collapsing whitespace and lowercasing.
 - Core queries directly capture the main interest. Supplemental queries may slightly broaden coverage to retrieve potential candidates.
 - Matching criteria must preserve the user's exact interest, geographic scope, significance threshold, and all inclusion and exclusion conditions. Do not broaden criteria to match broader search queries.

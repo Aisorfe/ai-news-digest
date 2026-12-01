@@ -24,15 +24,8 @@ export const MOCK_TOPIC_PLAN = {
   queries: [
     { text: 'Utah crime news', priority: 'core' },
     { text: 'Utah criminal investigations', priority: 'core' },
-    { text: 'Utah arrests criminal charges', priority: 'core' },
     { text: 'Salt Lake City crime reports', priority: 'supplemental' },
     { text: 'Utah homicide investigation', priority: 'supplemental' },
-    { text: 'Utah robbery burglary arrests', priority: 'supplemental' },
-    { text: 'Utah fraud criminal charges', priority: 'supplemental' },
-    { text: 'Utah criminal court sentencing', priority: 'supplemental' },
-    { text: 'Provo police crime news', priority: 'supplemental' },
-    { text: 'Ogden police criminal investigation', priority: 'supplemental' },
-    { text: 'St George Utah crime arrests', priority: 'supplemental' },
     { text: 'Utah federal criminal prosecution', priority: 'supplemental' },
   ],
 };

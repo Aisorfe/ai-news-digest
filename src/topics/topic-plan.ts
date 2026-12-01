@@ -32,7 +32,7 @@ export function validateTopicPlan(value: unknown): TopicPlan {
     !strings(criteria.exclude)
   )
     invalid();
-  if (value.queries.length < 10 || value.queries.length > 15) invalid();
+  if (value.queries.length !== 5) invalid();
 
   const queries: GeneratedQuery[] = value.queries.map((query: unknown) => {
     if (
@@ -58,7 +58,7 @@ export function validateTopicPlan(value: unknown): TopicPlan {
   if (
     new Set(queries.map((query) => query.normalizedQuery)).size !==
       queries.length ||
-    queries.filter((query) => query.priority === 'core').length !== 3
+    queries.filter((query) => query.priority === 'core').length !== 2
   )
     invalid();
   return {
