@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { setTimeout as delay } from 'node:timers/promises';
 import { ArticleResolverService } from '../article-resolver/article-resolver.service';
 import type { ArticleRetrieval } from '../article-resolver/article-resolver.types';
+import { ArticleEventExtractor } from './article-event.extractor';
 import { ArticleProcessingRepository } from './article-processing.repository';
 import type { ClaimedArticle } from './article-processing.types';
 import { rssWorkerSettings } from './rss-worker.config';
@@ -22,6 +23,7 @@ export class ArticleProcessingService implements BeforeApplicationShutdown {
     config: ConfigService,
     private readonly repository: ArticleProcessingRepository,
     private readonly resolver: ArticleResolverService,
+    private readonly eventExtractor: ArticleEventExtractor,
   ) {
     this.settings = rssWorkerSettings(config);
   }
@@ -92,16 +94,36 @@ export class ArticleProcessingService implements BeforeApplicationShutdown {
       articleId: article.id,
       url: article.canonicalUrl,
     });
+    let extractedText: string | undefined;
     try {
       const result = await this.resolver.fetchArticle(article.canonicalUrl, {
         browser: false,
       });
       if (this.abort.signal.aborted) return;
       if (result.articleTextPresent === true && result.text?.trim()) {
+        extractedText = result.text;
+        const eventCandidates = await this.eventExtractor.extract({
+          title: article.title,
+          publishedAt: article.publishedAt,
+          body: result.text,
+        });
+        this.logger.debug({
+          event: 'article_event_candidates',
+          articleId: article.id,
+          title: article.title,
+          count: eventCandidates.length,
+          eventCandidates,
+        });
         const saved = await this.repository.complete(article, {
           extractedText: result.text,
         });
-        this.logOutcome(article, saved, 'processed', result);
+        this.logOutcome(
+          article,
+          saved,
+          'processed',
+          result,
+          eventCandidates.length,
+        );
         return;
       }
       const status = result.articleTextPresent === false ? 'skipped' : 'failed';
@@ -117,6 +139,7 @@ export class ArticleProcessingService implements BeforeApplicationShutdown {
         article,
         'failed',
         truncate(errorMessage(error)),
+        extractedText,
       );
       this.logger.warn({
         event: 'article_processed',
@@ -132,6 +155,7 @@ export class ArticleProcessingService implements BeforeApplicationShutdown {
     saved: boolean,
     outcome: 'processed' | 'failed' | 'skipped',
     result: ArticleRetrieval,
+    eventCandidates?: number,
   ) {
     this.logger.log({
       event: 'article_processed',
@@ -140,6 +164,7 @@ export class ArticleProcessingService implements BeforeApplicationShutdown {
       classification: result.classification,
       retrievalMethod: result.retrievalMethod,
       wordCount: result.wordCount,
+      eventCandidates,
     });
   }
 

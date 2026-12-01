@@ -11,6 +11,7 @@ export interface LlmChatRequest {
   temperature?: number;
   maxTokens?: number;
   responseFormat?: 'text' | 'json_object';
+  reasoningEffort?: 'none' | 'minimal' | 'low' | 'medium' | 'high';
   signal?: AbortSignal;
 }
 

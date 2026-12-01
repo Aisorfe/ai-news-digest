@@ -11,7 +11,14 @@ export class ArticleProcessingRepository {
   constructor(private readonly database: DatabaseService) {}
 
   async claim(limit: number, leaseMs: number): Promise<ClaimedArticle[]> {
-    const result = await this.database.db.execute<ClaimedArticle>(sql`
+    const result = await this.database.db.execute<{
+      id: string;
+      canonicalUrl: string;
+      title: string;
+      publishedAt: Date | string | null;
+      leaseToken: string;
+      [key: string]: unknown;
+    }>(sql`
       WITH candidates AS (
         SELECT id
         FROM articles
@@ -33,9 +40,15 @@ export class ArticleProcessingRepository {
       RETURNING article.id,
                 article.canonical_url AS "canonicalUrl",
                 article.title,
+                article.published_at AS "publishedAt",
                 article.updated_at::text AS "leaseToken"
     `);
-    return result.rows;
+    return result.rows.map((article) => ({
+      ...article,
+      publishedAt: article.publishedAt
+        ? databaseTimestamp(article.publishedAt)
+        : null,
+    }));
   }
 
   async complete(
@@ -45,7 +58,6 @@ export class ArticleProcessingRepository {
     const result = await this.database.db.execute<{ id: string }>(sql`
       UPDATE articles
       SET extracted_text = ${output.extractedText},
-          structured_content = ${output.structuredContent ?? null},
           processing_status = 'processed',
           last_error = NULL,
           updated_at = clock_timestamp()
@@ -61,11 +73,13 @@ export class ArticleProcessingRepository {
     article: ClaimedArticle,
     status: 'failed' | 'skipped',
     reason: string,
+    extractedText?: string,
   ): Promise<boolean> {
     const result = await this.database.db.execute<{ id: string }>(sql`
       UPDATE articles
       SET processing_status = ${status},
           last_error = ${reason},
+          extracted_text = COALESCE(${extractedText ?? null}, extracted_text),
           updated_at = clock_timestamp()
       WHERE id = ${article.id}::uuid
         AND processing_status = 'processing'
@@ -74,4 +88,12 @@ export class ArticleProcessingRepository {
     `);
     return result.rows.length === 1;
   }
+}
+
+function databaseTimestamp(value: Date | string): Date {
+  if (value instanceof Date && !Number.isNaN(value.getTime())) return value;
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime()))
+    throw new Error('Article has an invalid publication timestamp');
+  return parsed;
 }

@@ -72,11 +72,13 @@ test('completeJson enables JSON mode and parses typed provider content', async (
   assert.deepEqual(
     await llm.completeJson({
       messages: [{ role: 'system', content: 'Return JSON' }],
+      reasoningEffort: 'none',
     }),
     { answer: 42 },
   );
   assert.equal(body.model, 'default/model');
   assert.deepEqual(body.response_format, { type: 'json_object' });
+  assert.equal(body.reasoning_effort, 'none');
 
   await assert.rejects(
     client(async () => completion('not-json')).completeJson({

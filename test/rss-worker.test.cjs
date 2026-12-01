@@ -47,7 +47,7 @@ const publisherUrl =
   'https://publisher.example/article?id=7&utm_source=google#section';
 const emptyPoll = { returned: 0, unresolved: 0, httpStatus: 200, articles: [] };
 
-test('worker configuration defaults and validation do not depend on API auth or LLM', () => {
+test('worker configuration defaults and validation require article LLM credentials, not API auth', () => {
   const settings = readRssWorkerConfig({});
   assert.equal(settings.RSS_CORE_INTERVAL_MS, 30 * 60 * 1000);
   assert.equal(settings.RSS_SUPPLEMENTAL_INTERVAL_MS, 3 * 60 * 60 * 1000);
@@ -60,6 +60,7 @@ test('worker configuration defaults and validation do not depend on API auth or 
   assert.ok(
     validateRssWorkerEnvironment({
       DATABASE_URL: 'postgresql://localhost/test',
+      ROUTERAI_API_KEY: 'test-key',
       NODE_ENV: 'production',
       AUTH_MODE: 'mock',
       TOPIC_GENERATOR_MODE: 'routerai',

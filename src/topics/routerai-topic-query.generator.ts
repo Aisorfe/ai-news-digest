@@ -2,9 +2,9 @@ import { BadGatewayException, GatewayTimeoutException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { LlmClient } from '../llm/llm-client';
 import { LlmClientError } from '../llm/llm.errors';
-import { OpenAiCompatibleLlmClient } from '../llm/openai-compatible-llm.client';
+import { RouterAiLlmClient } from '../llm/routerai-llm.client';
 import { TopicQueryGenerator } from './topic-query.generator';
-import { readRouterAiConfig, ROUTERAI_CHAT_URL } from './routerai.config';
+import { readRouterAiConfig } from './routerai.config';
 import { TOPIC_QUERY_SYSTEM_PROMPT } from './topic-query.prompt';
 
 export class RouterAiTopicQueryGenerator extends TopicQueryGenerator {
@@ -21,15 +21,7 @@ export class RouterAiTopicQueryGenerator extends TopicQueryGenerator {
       },
       true,
     );
-    this.client =
-      client ??
-      new OpenAiCompatibleLlmClient({
-        endpoint: ROUTERAI_CHAT_URL,
-        apiKey: this.settings.apiKey,
-        defaultModel: this.settings.model,
-        timeoutMs: this.settings.timeoutMs,
-        providerName: 'RouterAI',
-      });
+    this.client = client ?? new RouterAiLlmClient(config);
   }
 
   async generate(text: string): Promise<unknown> {

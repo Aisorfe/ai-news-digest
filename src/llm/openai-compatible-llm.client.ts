@@ -116,6 +116,15 @@ export class OpenAiCompatibleLlmClient extends LlmClient {
     }
     if (request.responseFormat === 'json_object')
       body.response_format = { type: 'json_object' };
+    if (request.reasoningEffort !== undefined) {
+      if (
+        !['none', 'minimal', 'low', 'medium', 'high'].includes(
+          request.reasoningEffort,
+        )
+      )
+        throw new Error('reasoningEffort is invalid');
+      body.reasoning_effort = request.reasoningEffort;
+    }
     return body;
   }
 
