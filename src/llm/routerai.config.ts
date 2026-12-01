@@ -1,5 +1,7 @@
 export const DEFAULT_ROUTERAI_MODEL = 'deepseek/deepseek-v4.1-flash-1017';
 export const ROUTERAI_CHAT_URL = 'https://routerai.ru/api/v1/chat/completions';
+export const ROUTERAI_EMBEDDINGS_URL = 'https://routerai.ru/api/v1/embeddings';
+export const DEFAULT_ROUTERAI_EMBEDDING_MODEL = 'qwen/qwen3-embedding-8b';
 
 export function readRouterAiConfig(
   config: Record<string, unknown>,
@@ -24,4 +26,13 @@ export function readRouterAiConfig(
     );
   }
   return { apiKey: apiKey.trim(), model: model.trim(), timeoutMs };
+}
+
+export function readRouterAiEmbeddingConfig(config: Record<string, unknown>) {
+  const common = readRouterAiConfig(config, true);
+  const model =
+    config.ROUTERAI_EMBEDDING_MODEL ?? DEFAULT_ROUTERAI_EMBEDDING_MODEL;
+  if (typeof model !== 'string' || !model.trim())
+    throw new Error('ROUTERAI_EMBEDDING_MODEL must be a non-empty string');
+  return { ...common, embeddingModel: model.trim() };
 }

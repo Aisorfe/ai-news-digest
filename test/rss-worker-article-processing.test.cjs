@@ -44,6 +44,8 @@ test('article cycle claims at most the configured concurrency and processes in p
   let active = 0;
   let maximum = 0;
   const completed = [];
+  const searches = [];
+  let matcherCalls = 0;
   const releases = [];
   const resolver = {
     fetchArticle: async (_url, options) => {
@@ -69,9 +71,21 @@ test('article cycle claims at most the configured concurrency and processes in p
       assert.equal(leaseMs, 300000);
       return [article('a'), article('b')];
     },
-    async complete(value, output) {
-      completed.push([value.id, output.extractedText]);
-      return true;
+    async complete(value, output, eventId) {
+      completed.push([
+        value.id,
+        output.extractedText,
+        output.llmSummary,
+        output.eventTitle,
+        output.eventSummaryShort,
+        output.embedding.length,
+        eventId,
+      ]);
+      return {
+        saved: true,
+        eventId: eventId ?? `new-event-${value.id}`,
+        eventCreated: eventId === null,
+      };
     },
   };
   const service = new ArticleProcessingService(
@@ -79,9 +93,28 @@ test('article cycle claims at most the configured concurrency and processes in p
     repository,
     resolver,
     {
-      async extract(input) {
+      async summarize(input) {
         assert.equal(input.body, 'Article body');
-        return [{ eventText: 'An event happened.', evidence: ['Article'] }];
+        return 'An event happened.';
+      },
+    },
+    {
+      model: 'qwen/qwen3-embedding-8b',
+      async embed(summary) {
+        assert.equal(summary, 'An event happened.');
+        return Array(1024).fill(0.5);
+      },
+    },
+    {
+      async findNearest(embedding, limit) {
+        searches.push([embedding.length, limit]);
+        return [];
+      },
+    },
+    {
+      async match() {
+        matcherCalls++;
+        return null;
       },
     },
   );
@@ -92,9 +125,30 @@ test('article cycle claims at most the configured concurrency and processes in p
   releases.splice(0).forEach((release) => release());
   await running;
   assert.deepEqual(completed.sort(), [
-    ['a', 'Article body'],
-    ['b', 'Article body'],
+    [
+      'a',
+      'Article body',
+      'An event happened.',
+      'a',
+      'An event happened.',
+      1024,
+      null,
+    ],
+    [
+      'b',
+      'Article body',
+      'An event happened.',
+      'b',
+      'An event happened.',
+      1024,
+      null,
+    ],
   ]);
+  assert.deepEqual(searches, [
+    [1024, 5],
+    [1024, 5],
+  ]);
+  assert.equal(matcherCalls, 0);
   await service.beforeApplicationShutdown();
 });
 
@@ -112,7 +166,10 @@ test('overlapping article cycles share one claim operation', async () => {
     new ConfigService(),
     repository,
     { fetchArticle: async () => assert.fail('nothing was claimed') },
-    { extract: async () => assert.fail('nothing was extracted') },
+    { summarize: async () => assert.fail('nothing was summarized') },
+    { embed: async () => assert.fail('nothing was embedded') },
+    { findNearest: async () => assert.fail('nothing was searched') },
+    { match: async () => assert.fail('nothing was matched') },
   );
   const first = service.runOnce();
   const second = service.runOnce();
@@ -150,7 +207,10 @@ test('missing article text is skipped and retrieval failure is failed', async ()
         };
       },
     },
-    { extract: async () => assert.fail('text was unavailable') },
+    { summarize: async () => assert.fail('text was unavailable') },
+    { embed: async () => assert.fail('text was unavailable') },
+    { findNearest: async () => assert.fail('text was unavailable') },
+    { match: async () => assert.fail('text was unavailable') },
   );
   await service.runOnce();
   assert.deepEqual(outcomes, [
@@ -191,10 +251,13 @@ test('LLM failure keeps extracted text and marks the article failed', async () =
       },
     },
     {
-      async extract() {
+      async summarize() {
         throw new Error('Model response was invalid');
       },
     },
+    { embed: async () => assert.fail('summary was unavailable') },
+    { findNearest: async () => assert.fail('summary was unavailable') },
+    { match: async () => assert.fail('summary was unavailable') },
   );
   await service.runOnce();
   assert.equal(completed, false);
@@ -204,5 +267,187 @@ test('LLM failure keeps extracted text and marks the article failed', async () =
     reason: 'Model response was invalid',
     extractedText: 'Extracted article body',
   });
+  await service.beforeApplicationShutdown();
+});
+
+test('embedding failure keeps the summary in the failed article', async () => {
+  let failure;
+  let completed = false;
+  const service = new ArticleProcessingService(
+    new ConfigService(),
+    {
+      async claim() {
+        return [article('a')];
+      },
+      async complete() {
+        completed = true;
+      },
+      async finishWithoutText(
+        value,
+        status,
+        reason,
+        extractedText,
+        llmSummary,
+      ) {
+        failure = {
+          id: value.id,
+          status,
+          reason,
+          extractedText,
+          llmSummary,
+        };
+        return true;
+      },
+    },
+    {
+      async fetchArticle() {
+        return {
+          classification: 'article_text_found',
+          articleTextPresent: true,
+          retrievalMethod: 'http',
+          evidence: [],
+          text: 'Extracted article body',
+          wordCount: 3,
+          attempts: { http: {} },
+        };
+      },
+    },
+    { summarize: async () => 'Generated summary.' },
+    {
+      model: 'qwen/qwen3-embedding-8b',
+      async embed() {
+        throw new Error('Invalid embedding dimensions');
+      },
+    },
+    { findNearest: async () => assert.fail('embedding was unavailable') },
+    { match: async () => assert.fail('embedding was unavailable') },
+  );
+  await service.runOnce();
+  assert.equal(completed, false);
+  assert.deepEqual(failure, {
+    id: 'a',
+    status: 'failed',
+    reason: 'Invalid embedding dimensions',
+    extractedText: 'Extracted article body',
+    llmSummary: 'Generated summary.',
+  });
+  await service.beforeApplicationShutdown();
+});
+
+test('matched candidate is linked while null is treated as a new event', async () => {
+  const completed = [];
+  const matched = {
+    id: 'event-1',
+    title: 'Existing event',
+    summaryShort: 'Short.',
+    summaryStandard: 'Existing event summary.',
+    version: 1,
+    occurredAt: null,
+    similarity: 0.9,
+  };
+  const matcherInputs = [];
+  const service = new ArticleProcessingService(
+    new ConfigService({ ARTICLE_WORKER_CONCURRENCY: 2 }),
+    {
+      async claim() {
+        return [article('a'), article('b')];
+      },
+      async complete(value, output, eventId) {
+        completed.push([value.id, eventId]);
+        return {
+          saved: true,
+          eventId: eventId ?? `new-event-${value.id}`,
+          eventCreated: eventId === null,
+        };
+      },
+    },
+    {
+      async fetchArticle() {
+        return {
+          classification: 'article_text_found',
+          articleTextPresent: true,
+          retrievalMethod: 'http',
+          evidence: [],
+          text: 'Article body',
+          wordCount: 2,
+          attempts: { http: {} },
+        };
+      },
+    },
+    { summarize: async ({ title }) => `Summary for ${title}.` },
+    { model: 'embedding-model', embed: async () => Array(1024).fill(0) },
+    { findNearest: async () => [matched] },
+    {
+      async match(summary, candidates) {
+        matcherInputs.push([summary, candidates]);
+        return summary === 'Summary for a.' ? 'event-1' : null;
+      },
+    },
+  );
+  await service.runOnce();
+  assert.deepEqual(completed.sort(), [
+    ['a', 'event-1'],
+    ['b', null],
+  ]);
+  assert.equal(matcherInputs.length, 2);
+  assert.ok(
+    matcherInputs.every(([, candidates]) => candidates[0].id === 'event-1'),
+  );
+  await service.beforeApplicationShutdown();
+});
+
+test('parallel articles recheck events after the preceding creation', async () => {
+  let eventExists = false;
+  let creations = 0;
+  let links = 0;
+  const candidate = {
+    id: 'created-event',
+    title: 'Created event',
+    summaryShort: 'Created.',
+    summaryStandard: 'Created event.',
+    version: 1,
+    occurredAt: null,
+    similarity: 1,
+  };
+  const service = new ArticleProcessingService(
+    new ConfigService({ ARTICLE_WORKER_CONCURRENCY: 2 }),
+    {
+      async claim() {
+        return [article('a'), article('b')];
+      },
+      async complete(_article, _output, eventId) {
+        if (eventId) links++;
+        else {
+          creations++;
+          eventExists = true;
+        }
+        return {
+          saved: true,
+          eventId: eventId ?? 'created-event',
+          eventCreated: eventId === null,
+        };
+      },
+    },
+    {
+      async fetchArticle() {
+        return {
+          classification: 'article_text_found',
+          articleTextPresent: true,
+          retrievalMethod: 'http',
+          evidence: [],
+          text: 'Article body',
+          wordCount: 2,
+          attempts: { http: {} },
+        };
+      },
+    },
+    { summarize: async () => 'Created event.' },
+    { model: 'embedding-model', embed: async () => Array(1024).fill(0) },
+    { findNearest: async () => (eventExists ? [candidate] : []) },
+    { match: async () => 'created-event' },
+  );
+  await service.runOnce();
+  assert.equal(creations, 1);
+  assert.equal(links, 1);
   await service.beforeApplicationShutdown();
 });

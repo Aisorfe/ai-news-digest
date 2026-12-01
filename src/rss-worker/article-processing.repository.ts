@@ -2,9 +2,11 @@ import { Injectable } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service';
 import type {
+  ArticleCompletionResult,
   ArticleProcessingResult,
   ClaimedArticle,
 } from './article-processing.types';
+import { ARTICLE_EMBEDDING_DIMENSIONS } from './article-summary.embedder';
 
 @Injectable()
 export class ArticleProcessingRepository {
@@ -54,19 +56,78 @@ export class ArticleProcessingRepository {
   async complete(
     article: ClaimedArticle,
     output: ArticleProcessingResult,
-  ): Promise<boolean> {
-    const result = await this.database.db.execute<{ id: string }>(sql`
-      UPDATE articles
-      SET extracted_text = ${output.extractedText},
-          processing_status = 'processed',
-          last_error = NULL,
-          updated_at = clock_timestamp()
-      WHERE id = ${article.id}::uuid
-        AND processing_status = 'processing'
-        AND updated_at = ${article.leaseToken}::timestamptz
-      RETURNING id
+    matchedEventId: string | null = null,
+  ): Promise<ArticleCompletionResult> {
+    if (
+      output.embedding.length !== ARTICLE_EMBEDDING_DIMENSIONS ||
+      output.embedding.some((value) => !Number.isFinite(value))
+    )
+      throw new Error(
+        `Expected a ${ARTICLE_EMBEDDING_DIMENSIONS}-dimensional embedding`,
+      );
+    const embedding = `[${output.embedding.join(',')}]`;
+    const result = await this.database.db.execute<{
+      id: string;
+      eventId: string;
+      eventCreated: boolean;
+    }>(sql`
+      WITH completed AS (
+        UPDATE articles
+        SET extracted_text = ${output.extractedText},
+            llm_summary = ${output.llmSummary},
+            processing_status = 'processed',
+            last_error = NULL,
+            updated_at = clock_timestamp()
+        WHERE id = ${article.id}::uuid
+          AND processing_status = 'processing'
+          AND updated_at = ${article.leaseToken}::timestamptz
+        RETURNING id
+      ), created_event AS (
+        INSERT INTO events (
+          title,
+          facts,
+          embedding,
+          summary_short,
+          summary_standard,
+          summary_version
+        )
+        SELECT ${output.eventTitle},
+               '{}'::jsonb,
+               ${embedding}::vector,
+               ${output.eventSummaryShort},
+               ${output.llmSummary},
+               1
+        FROM completed
+        WHERE ${matchedEventId}::uuid IS NULL
+        RETURNING id
+      ), selected_event AS (
+        SELECT id, true AS "eventCreated"
+        FROM created_event
+        UNION ALL
+        SELECT ${matchedEventId}::uuid, false AS "eventCreated"
+        FROM completed
+        WHERE ${matchedEventId}::uuid IS NOT NULL
+      ), linked AS (
+        INSERT INTO event_articles (event_id, article_id)
+        SELECT selected_event.id, completed.id
+        FROM completed
+        CROSS JOIN selected_event
+        ON CONFLICT (event_id, article_id) DO NOTHING
+      )
+      SELECT completed.id,
+             selected_event.id AS "eventId",
+             selected_event."eventCreated"
+      FROM completed
+      CROSS JOIN selected_event
     `);
-    return result.rows.length === 1;
+    const [row] = result.rows;
+    return row
+      ? {
+          saved: true,
+          eventId: row.eventId,
+          eventCreated: row.eventCreated,
+        }
+      : { saved: false, eventId: null, eventCreated: false };
   }
 
   async finishWithoutText(
@@ -74,12 +135,14 @@ export class ArticleProcessingRepository {
     status: 'failed' | 'skipped',
     reason: string,
     extractedText?: string,
+    llmSummary?: string,
   ): Promise<boolean> {
     const result = await this.database.db.execute<{ id: string }>(sql`
       UPDATE articles
       SET processing_status = ${status},
           last_error = ${reason},
           extracted_text = COALESCE(${extractedText ?? null}, extracted_text),
+          llm_summary = COALESCE(${llmSummary ?? null}, llm_summary),
           updated_at = clock_timestamp()
       WHERE id = ${article.id}::uuid
         AND processing_status = 'processing'

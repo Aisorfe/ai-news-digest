@@ -8,4 +8,14 @@ export interface ClaimedArticle extends Record<string, unknown> {
 
 export interface ArticleProcessingResult {
   extractedText: string;
+  llmSummary: string;
+  eventTitle: string;
+  eventSummaryShort: string;
+  embedding: number[];
+}
+
+export interface ArticleCompletionResult {
+  saved: boolean;
+  eventId: string | null;
+  eventCreated: boolean;
 }

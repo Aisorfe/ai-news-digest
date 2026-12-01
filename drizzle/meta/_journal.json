@@ -8,6 +8,13 @@
       "when": 1796061284956,
       "tag": "0000_init_ai_news_digest",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796138687186,
+      "tag": "0001_fearless_lockjaw",
+      "breakpoints": true
     }
   ]
 }

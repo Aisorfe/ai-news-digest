@@ -1,0 +1,1 @@
+ALTER TABLE "articles" ADD COLUMN "llm_summary" text;

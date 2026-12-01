@@ -1,16 +1,14 @@
 require('reflect-metadata');
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { ConfigService } = require('@nestjs/config');
-const { ConfigModule } = require('@nestjs/config');
+const { ConfigService, ConfigModule } = require('@nestjs/config');
 const { Module } = require('@nestjs/common');
 const { NestFactory } = require('@nestjs/core');
 const {
-  ArticleEventExtractor,
-  parseEventCandidates,
-} = require('../dist/rss-worker/article-event.extractor');
+  ArticleEventSummarizer,
+} = require('../dist/rss-worker/article-event.summarizer');
 const {
-  ARTICLE_EVENT_SYSTEM_PROMPT,
+  ARTICLE_SUMMARY_SYSTEM_PROMPT,
 } = require('../dist/rss-worker/article-event.prompt');
 const {
   readArticleEventConfig,
@@ -23,28 +21,28 @@ const config = (extra = {}) =>
     ...extra,
   });
 
-test('article event extractor sends bounded source data with reasoning disabled', async () => {
+test('article summarizer requests bounded plain text with reasoning disabled', async () => {
   let request;
-  const candidates = Array.from({ length: 20 }, (_, index) => ({
-    eventText: `Event ${index} happened.`,
-    evidence: [`Evidence ${index}`],
-  }));
-  const extractor = new ArticleEventExtractor(config(), {
-    async completeJson(value) {
+  const summarizer = new ArticleEventSummarizer(config(), {
+    async complete(value) {
       request = value;
-      return { eventCandidates: candidates };
+      return {
+        content: '  Officials announced a concrete development.  ',
+        finishReason: 'stop',
+      };
     },
   });
-  const result = await extractor.extract({
+  const summary = await summarizer.summarize({
     title: 'Article title',
     publishedAt: new Date('2026-12-01T10:20:30Z'),
     body: 'x'.repeat(1500),
   });
-  assert.equal(result.length, 20);
+  assert.equal(summary, 'Officials announced a concrete development.');
   assert.equal(request.reasoningEffort, 'none');
+  assert.equal(request.responseFormat, undefined);
   assert.deepEqual(request.messages[0], {
     role: 'system',
-    content: ARTICLE_EVENT_SYSTEM_PROMPT,
+    content: ARTICLE_SUMMARY_SYSTEM_PROMPT,
   });
   const source = JSON.parse(request.messages[1].content);
   assert.equal(source.title, 'Article title');
@@ -54,50 +52,21 @@ test('article event extractor sends bounded source data with reasoning disabled'
 
 test('missing publication timestamp is sent as null', async () => {
   let source;
-  const extractor = new ArticleEventExtractor(config(), {
-    async completeJson(request) {
+  const summarizer = new ArticleEventSummarizer(config(), {
+    async complete(request) {
       source = JSON.parse(request.messages[1].content);
-      return { eventCandidates: [] };
+      return { content: 'Summary.', finishReason: 'stop' };
     },
   });
-  assert.deepEqual(
-    await extractor.extract({
+  assert.equal(
+    await summarizer.summarize({
       title: 'Title',
       publishedAt: null,
       body: 'Body',
     }),
-    [],
+    'Summary.',
   );
   assert.equal(source.publicationTimestamp, null);
-});
-
-test('event candidate validation enforces shape but not evidence substring or count', () => {
-  assert.deepEqual(
-    parseEventCandidates({
-      eventCandidates: [
-        {
-          eventText: '  A reported event. ',
-          evidence: ['  Not checked against the source. '],
-        },
-      ],
-    }),
-    [
-      {
-        eventText: 'A reported event.',
-        evidence: ['Not checked against the source.'],
-      },
-    ],
-  );
-  for (const invalid of [
-    {},
-    { eventCandidates: null },
-    { eventCandidates: [{ eventText: '', evidence: ['x'] }] },
-    { eventCandidates: [{ eventText: 'x', evidence: [] }] },
-    { eventCandidates: [{ eventText: 'x', evidence: ['a', 'b', 'c'] }] },
-    { eventCandidates: [{ eventText: 'x', evidence: ['a'], extra: true }] },
-  ]) {
-    assert.throws(() => parseEventCandidates(invalid), /invalid shape/);
-  }
 });
 
 test('article LLM input limit is configurable and RouterAI key is required', () => {
@@ -118,7 +87,7 @@ test('article LLM input limit is configurable and RouterAI key is required', () 
   }
 });
 
-test('Nest creates the extractor without an explicit LlmClient provider', async () => {
+test('Nest creates the summarizer without an explicit LlmClient provider', async () => {
   class TestModule {}
   Module({
     imports: [
@@ -127,12 +96,12 @@ test('Nest creates the extractor without an explicit LlmClient provider', async 
         load: [() => ({ ROUTERAI_API_KEY: 'test-key-not-a-secret' })],
       }),
     ],
-    providers: [ArticleEventExtractor],
+    providers: [ArticleEventSummarizer],
   })(TestModule);
   const app = await NestFactory.createApplicationContext(TestModule, {
     logger: false,
     abortOnError: false,
   });
-  assert.ok(app.get(ArticleEventExtractor) instanceof ArticleEventExtractor);
+  assert.ok(app.get(ArticleEventSummarizer) instanceof ArticleEventSummarizer);
   await app.close();
 });
