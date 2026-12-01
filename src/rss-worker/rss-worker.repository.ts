@@ -35,13 +35,8 @@ export class RssWorkerRepository {
         queryText: searchQueries.queryText,
         sourceParams: searchQueries.sourceParams,
         consecutiveFailures: searchQueries.consecutiveFailures,
-        isCore: sql<boolean>`bool_or(${topicSearchQueries.priority} = 'core')`,
       })
       .from(searchQueries)
-      .innerJoin(
-        topicSearchQueries,
-        eq(topicSearchQueries.searchQueryId, searchQueries.id),
-      )
       .where(
         and(
           lte(searchQueries.nextPollAt, sql`now()`),
@@ -61,12 +56,15 @@ export class RssWorkerRepository {
           exists(
             this.database.db
               .select({ one: sql`1` })
-              .from(userTopics)
-              .where(eq(userTopics.topicId, topicSearchQueries.topicId)),
+              .from(topicSearchQueries)
+              .innerJoin(
+                userTopics,
+                eq(userTopics.topicId, topicSearchQueries.topicId),
+              )
+              .where(eq(topicSearchQueries.searchQueryId, searchQueries.id)),
           ),
         ),
       )
-      .groupBy(searchQueries.id)
       .orderBy(asc(searchQueries.nextPollAt), asc(searchQueries.id))
       .limit(limit);
   }

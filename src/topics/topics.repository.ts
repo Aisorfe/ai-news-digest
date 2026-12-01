@@ -120,7 +120,6 @@ export class TopicsRepository {
           await tx.insert(topicSearchQueries).values({
             topicId: topic.id,
             searchQueryId: queryRow.id,
-            priority: query.priority,
           });
         }
         return { topic, created: true };

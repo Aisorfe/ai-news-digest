@@ -36,7 +36,6 @@ const query = (extra) => ({
   queryText: 'Utah crime & courts',
   sourceParams: { hl: 'en-US', gl: 'US', ceid: 'US:en' },
   consecutiveFailures: 0,
-  isCore: true,
   ...extra,
 });
 const recentPubDate = () => new Date(Date.now() - 60_000).toUTCString();
@@ -58,8 +57,7 @@ const emptyPoll = {
 
 test('worker configuration defaults and validation require article LLM credentials, not API auth', () => {
   const settings = readRssWorkerConfig({});
-  assert.equal(settings.RSS_CORE_INTERVAL_MS, 30 * 60 * 1000);
-  assert.equal(settings.RSS_SUPPLEMENTAL_INTERVAL_MS, 3 * 60 * 60 * 1000);
+  assert.equal(settings.RSS_POLL_INTERVAL_MS, 60 * 60 * 1000);
   assert.equal(settings.RSS_WORKER_BATCH_SIZE, 5);
   assert.equal(settings.RSS_ARTICLE_MAX_AGE_HOURS, 24);
   assert.throws(() => readRssWorkerConfig({ RSS_SOURCE_MIN_INTERVAL_MS: 0 }));
@@ -286,7 +284,7 @@ test('non-429 HTTP errors and malformed RSS are poll failures', async (t) => {
   );
 });
 
-test('concurrent cycle calls share one batch; core and supplemental intervals are selected correctly', async () => {
+test('concurrent cycle calls share one batch; both queries use the configured interval', async () => {
   const settings = config();
   const gate = new SourceRequestGate(settings);
   let batches = 0;
@@ -297,7 +295,7 @@ test('concurrent cycle calls share one batch; core and supplemental intervals ar
     async findDue(limit) {
       batches++;
       assert.equal(limit, 5);
-      return [query(), query({ id: 'query-2', isCore: false })];
+      return [query(), query({ id: 'query-2' })];
     },
     async saveSuccess(_q, _poll, interval) {
       intervals.push(interval);
@@ -321,7 +319,7 @@ test('concurrent cycle calls share one batch; core and supplemental intervals ar
   await Promise.all([first, second]);
   assert.equal(batches, 1);
   assert.equal(maxActive, 1);
-  assert.deepEqual(intervals, [1800000, 10800000]);
+  assert.deepEqual(intervals, [3600000, 3600000]);
   await worker.beforeApplicationShutdown();
 });
 

@@ -1,7 +1,6 @@
 export interface GeneratedQuery {
   text: string;
   normalizedQuery: string;
-  priority: 'core' | 'supplemental';
 }
 
 export interface TopicPlan {

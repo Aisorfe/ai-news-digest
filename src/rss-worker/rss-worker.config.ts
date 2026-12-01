@@ -24,11 +24,7 @@ export function readRssWorkerConfig(config: Record<string, unknown>) {
   return {
     SEARCH_SOURCE: source.trim(),
     GOOGLE_NEWS_RSS_URL: httpUrl(feedUrl),
-    RSS_CORE_INTERVAL_MS: integer('RSS_CORE_INTERVAL_MS', 1800000),
-    RSS_SUPPLEMENTAL_INTERVAL_MS: integer(
-      'RSS_SUPPLEMENTAL_INTERVAL_MS',
-      10800000,
-    ),
+    RSS_POLL_INTERVAL_MS: integer('RSS_POLL_INTERVAL_MS', 3600000),
     RSS_WORKER_BATCH_SIZE: integer('RSS_WORKER_BATCH_SIZE', 5, 100),
     RSS_WORKER_CYCLE_MS: integer('RSS_WORKER_CYCLE_MS', 5000, 300000),
     RSS_SOURCE_MIN_INTERVAL_MS: integer(
@@ -68,8 +64,7 @@ export function rssWorkerSettings(config: {
       [
         'SEARCH_SOURCE',
         'GOOGLE_NEWS_RSS_URL',
-        'RSS_CORE_INTERVAL_MS',
-        'RSS_SUPPLEMENTAL_INTERVAL_MS',
+        'RSS_POLL_INTERVAL_MS',
         'RSS_WORKER_BATCH_SIZE',
         'RSS_WORKER_CYCLE_MS',
         'RSS_SOURCE_MIN_INTERVAL_MS',

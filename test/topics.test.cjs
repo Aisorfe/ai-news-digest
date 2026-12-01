@@ -73,10 +73,9 @@ test('topic DTO trims text and rejects empty, non-string or additional fields', 
   }
 });
 
-test('generator output validates counts, core priorities, criteria, Latin script and normalized uniqueness', () => {
+test('generator output validates counts, criteria, Latin script and normalized uniqueness', () => {
   const plan = validateTopicPlan(MOCK_TOPIC_PLAN);
   assert.equal(plan.queries.length, 5);
-  assert.equal(plan.queries.filter((q) => q.priority === 'core').length, 2);
   assert.equal(normalizeQuery('  ＵＴＡＨ\t Crime  '), 'utah crime');
   const mutations = [
     (p) => {
@@ -85,7 +84,6 @@ test('generator output validates counts, core priorities, criteria, Latin script
     (p) => {
       p.queries.push({
         text: 'Utah police reports',
-        priority: 'supplemental',
       });
     },
     (p) => {
@@ -93,15 +91,6 @@ test('generator output validates counts, core priorities, criteria, Latin script
     },
     (p) => {
       p.queries[2].text = 'Ｕｔａｈ crime news';
-    },
-    (p) => {
-      p.queries[0].priority = 'supplemental';
-    },
-    (p) => {
-      p.queries[2].priority = 'core';
-    },
-    (p) => {
-      p.queries[2].priority = ['core'];
     },
     (p) => {
       p.queries[2].text = 'новости Юты';

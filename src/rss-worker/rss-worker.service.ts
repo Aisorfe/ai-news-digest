@@ -43,8 +43,7 @@ export class RssWorkerService implements BeforeApplicationShutdown {
       source: this.adapter.source,
       batchSize: this.settings.RSS_WORKER_BATCH_SIZE,
       cycleMs: this.settings.RSS_WORKER_CYCLE_MS,
-      coreIntervalMs: this.settings.RSS_CORE_INTERVAL_MS,
-      supplementalIntervalMs: this.settings.RSS_SUPPLEMENTAL_INTERVAL_MS,
+      pollIntervalMs: this.settings.RSS_POLL_INTERVAL_MS,
     });
     while (!this.abort.signal.aborted) {
       try {
@@ -109,13 +108,9 @@ export class RssWorkerService implements BeforeApplicationShutdown {
           source: query.source,
           queryId: query.id,
           queryText: query.queryText,
-          priority: query.isCore ? 'core' : 'supplemental',
         });
         poll = await this.adapter.poll(query);
         if (this.abort.signal.aborted) break;
-        const interval = query.isCore
-          ? this.settings.RSS_CORE_INTERVAL_MS
-          : this.settings.RSS_SUPPLEMENTAL_INTERVAL_MS;
         this.logger.log({
           event: 'rss_poll_saving',
           queryId: query.id,
@@ -123,7 +118,11 @@ export class RssWorkerService implements BeforeApplicationShutdown {
           unresolved: poll.unresolved,
           filteredByDate: poll.filteredByDate,
         });
-        const saved = await this.repository.saveSuccess(query, poll, interval);
+        const saved = await this.repository.saveSuccess(
+          query,
+          poll,
+          this.settings.RSS_POLL_INTERVAL_MS,
+        );
         this.logger.log({
           event: 'rss_poll',
           source: query.source,

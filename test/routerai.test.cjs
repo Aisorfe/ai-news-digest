@@ -207,7 +207,6 @@ test('RouterAI output passes through HTTP domain validation before persistence',
     async create(_userId, text, plan) {
       writes++;
       assert.equal(plan.queries.length, 5);
-      assert.equal(plan.queries.filter((q) => q.priority === 'core').length, 2);
       return {
         created: true,
         topic: { id: 'new-topic', text, createdAt: new Date('2026-01-01') },

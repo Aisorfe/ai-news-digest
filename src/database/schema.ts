@@ -148,7 +148,6 @@ export const topicSearchQueries = pgTable(
   {
     topicId: uuid('topic_id').notNull(),
     searchQueryId: uuid('search_query_id').notNull(),
-    priority: text('priority').notNull(),
   },
   (t) => [
     primaryKey({
@@ -165,10 +164,6 @@ export const topicSearchQueries = pgTable(
       columns: [t.searchQueryId],
       foreignColumns: [searchQueries.id],
     }).onDelete('cascade'),
-    check(
-      'topic_search_queries_priority_check',
-      sql`${t.priority} IN ('core', 'supplemental')`,
-    ),
     index('topic_search_queries_query_idx').on(t.searchQueryId),
   ],
 );

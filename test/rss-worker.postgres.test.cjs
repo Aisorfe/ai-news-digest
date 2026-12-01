@@ -131,6 +131,17 @@ test(
       )) {
         await pool.query(statement[0].replaceAll('"public".', `"${schema}".`));
       }
+      for (const migrationName of [
+        '0001_fearless_lockjaw.sql',
+        '0002_purple_thena.sql',
+      ]) {
+        await pool.query(
+          readFileSync(
+            path.join(__dirname, '../drizzle', migrationName),
+            'utf8',
+          ),
+        );
+      }
       const repository = new RssWorkerRepository({ db: drizzle(pool) });
       const settings = new ConfigService({
         GOOGLE_NEWS_RSS_URL: `${baseUrl}/rss`,
@@ -192,14 +203,14 @@ test(
             [source, text, due],
           )
         ).rows[0].id;
-      const link = (queryId, topicId, priority = 'supplemental') =>
+      const link = (queryId, topicId) =>
         pool.query(
-          'INSERT INTO topic_search_queries(topic_id,search_query_id,priority) VALUES($1,$2,$3)',
-          [topicId, queryId, priority],
+          'INSERT INTO topic_search_queries(topic_id,search_query_id) VALUES($1,$2)',
+          [topicId, queryId],
         );
-      const activeQuery = async (text, priority = 'supplemental') => {
+      const activeQuery = async (text) => {
         const id = await addQuery(text);
-        await link(id, await addTopic(text), priority);
+        await link(id, await addTopic(text));
         return id;
       };
       const counts = async () =>
@@ -210,20 +221,15 @@ test(
         ).rows[0];
 
       await t.test(
-        'shared query is polled once, active core wins, inactive core does not affect interval',
+        'shared query is polled once, unsubscribed queries are skipped',
         async () => {
           await reset();
           const shared = await addQuery('shared');
-          await link(shared, await addTopic('topic-one'), 'supplemental');
-          await link(shared, await addTopic('topic-two'), 'core');
-          const supplemental = await activeQuery('supplemental');
-          await link(
-            supplemental,
-            await addTopic('inactive-core', false),
-            'core',
-          );
+          await link(shared, await addTopic('topic-one'));
+          await link(shared, await addTopic('topic-two'));
+          const other = await activeQuery('other');
           const inactive = await addQuery('inactive');
-          await link(inactive, await addTopic('unsubscribed', false), 'core');
+          await link(inactive, await addTopic('unsubscribed', false));
           await pool.query(
             'UPDATE search_queries SET consecutive_failures=3 WHERE id=$1',
             [shared],
@@ -231,25 +237,25 @@ test(
           const worker = newWorker();
           await worker.runOnce();
           assert.equal(calls.get('shared'), 1);
-          assert.equal(calls.get('supplemental'), 1);
+          assert.equal(calls.get('other'), 1);
           assert.equal(calls.has('inactive'), false);
           const schedules = (
             await pool.query(
               'SELECT id,last_http_status,consecutive_failures,extract(epoch from(next_poll_at-last_success_at))*1000 AS interval_ms FROM search_queries WHERE id=ANY($1::uuid[])',
-              [[shared, supplemental]],
+              [[shared, other]],
             )
           ).rows;
           assert.equal(
             Math.round(
               Number(schedules.find((q) => q.id === shared).interval_ms),
             ),
-            1800000,
+            3600000,
           );
           assert.equal(
             Math.round(
-              Number(schedules.find((q) => q.id === supplemental).interval_ms),
+              Number(schedules.find((q) => q.id === other).interval_ms),
             ),
-            10800000,
+            3600000,
           );
           assert.equal(
             schedules.find((q) => q.id === shared).consecutive_failures,
@@ -328,7 +334,7 @@ test(
         '429 persists a source-wide pause, including after worker restart and for new queries',
         async () => {
           await reset();
-          const limited = await activeQuery('limited', 'core');
+          const limited = await activeQuery('limited');
           const after = await activeQuery('after');
           await pool.query(
             "UPDATE search_queries SET next_poll_at='2000-01-02' WHERE id=$1",

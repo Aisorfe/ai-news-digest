@@ -4,7 +4,6 @@ export interface DueSearchQuery {
   queryText: string;
   sourceParams: Record<string, unknown>;
   consecutiveFailures: number;
-  isCore: boolean;
 }
 
 export interface DiscoveredArticle {

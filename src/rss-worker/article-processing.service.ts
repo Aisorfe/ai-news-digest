@@ -128,7 +128,6 @@ export class ArticleProcessingService implements BeforeApplicationShutdown {
           articleId: article.id,
           model: this.summaryEmbedder.model,
           dimensions: embedding.length,
-          embedding,
         });
         const releaseClassification = await this.acquireEventClassification();
         let completion;

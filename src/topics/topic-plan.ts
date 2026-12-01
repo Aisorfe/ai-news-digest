@@ -35,12 +35,7 @@ export function validateTopicPlan(value: unknown): TopicPlan {
   if (value.queries.length !== 5) invalid();
 
   const queries: GeneratedQuery[] = value.queries.map((query: unknown) => {
-    if (
-      !object(query) ||
-      !nonempty(query.text) ||
-      (query.priority !== 'core' && query.priority !== 'supplemental')
-    )
-      invalid();
+    if (!object(query) || !nonempty(query.text)) invalid();
     const text = query.text.normalize('NFKC').trim().replace(/\s+/gu, ' ');
     // Отсекаем нелатинские запросы; смысл и английский язык задаёт контракт генератора.
     const letters = text.match(/\p{L}/gu) ?? [];
@@ -52,13 +47,11 @@ export function validateTopicPlan(value: unknown): TopicPlan {
     return {
       text,
       normalizedQuery: normalizeQuery(text),
-      priority: query.priority as GeneratedQuery['priority'],
     };
   });
   if (
     new Set(queries.map((query) => query.normalizedQuery)).size !==
-      queries.length ||
-    queries.filter((query) => query.priority === 'core').length !== 2
+    queries.length
   )
     invalid();
   return {

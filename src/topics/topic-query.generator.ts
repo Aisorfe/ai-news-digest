@@ -22,11 +22,11 @@ export const MOCK_TOPIC_PLAN = {
     ],
   },
   queries: [
-    { text: 'Utah crime news', priority: 'core' },
-    { text: 'Utah criminal investigations', priority: 'core' },
-    { text: 'Salt Lake City crime reports', priority: 'supplemental' },
-    { text: 'Utah homicide investigation', priority: 'supplemental' },
-    { text: 'Utah federal criminal prosecution', priority: 'supplemental' },
+    { text: 'Utah crime news' },
+    { text: 'Utah criminal investigations' },
+    { text: 'Salt Lake City crime reports' },
+    { text: 'Utah homicide investigation' },
+    { text: 'Utah federal criminal prosecution' },
   ],
 };
 

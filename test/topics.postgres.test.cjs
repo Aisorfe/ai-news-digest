@@ -82,6 +82,12 @@ test(
       )) {
         await pool.query(statement[0].replaceAll('"public".', `"${schema}".`));
       }
+      await pool.query(
+        readFileSync(
+          path.join(__dirname, '../drizzle/0002_purple_thena.sql'),
+          'utf8',
+        ),
+      );
       const repository = new TopicsRepository({ db: drizzle(pool) });
       const users = new UsersService(
         new UsersRepository({ db: drizzle(pool) }),
@@ -170,16 +176,6 @@ test(
               notifications_enabled: false,
               critical_only: false,
             },
-          );
-          assert.equal(
-            Number(
-              (
-                await pool.query(
-                  "SELECT count(*) FROM topic_search_queries WHERE priority = 'core'",
-                )
-              ).rows[0].count,
-            ),
-            2,
           );
         },
       );
