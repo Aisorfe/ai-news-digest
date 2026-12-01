@@ -1,0 +1,25 @@
+meta {
+  name: Create current user topic
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/users/me/topics
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "text": "Crime news in Utah"
+  }
+}

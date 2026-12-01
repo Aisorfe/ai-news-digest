@@ -1,0 +1,68 @@
+import { BadGatewayException, GatewayTimeoutException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { LlmClient } from '../llm/llm-client';
+import { LlmClientError } from '../llm/llm.errors';
+import { OpenAiCompatibleLlmClient } from '../llm/openai-compatible-llm.client';
+import { TopicQueryGenerator } from './topic-query.generator';
+import { readRouterAiConfig, ROUTERAI_CHAT_URL } from './routerai.config';
+import { TOPIC_QUERY_SYSTEM_PROMPT } from './topic-query.prompt';
+
+export class RouterAiTopicQueryGenerator extends TopicQueryGenerator {
+  private readonly settings;
+  private readonly client: LlmClient;
+
+  constructor(config: ConfigService, client?: LlmClient) {
+    super();
+    this.settings = readRouterAiConfig(
+      {
+        ROUTERAI_API_KEY: config.get('ROUTERAI_API_KEY'),
+        ROUTERAI_MODEL: config.get('ROUTERAI_MODEL'),
+        ROUTERAI_TIMEOUT_MS: config.get('ROUTERAI_TIMEOUT_MS'),
+      },
+      true,
+    );
+    this.client =
+      client ??
+      new OpenAiCompatibleLlmClient({
+        endpoint: ROUTERAI_CHAT_URL,
+        apiKey: this.settings.apiKey,
+        defaultModel: this.settings.model,
+        timeoutMs: this.settings.timeoutMs,
+        providerName: 'RouterAI',
+      });
+  }
+
+  async generate(text: string): Promise<unknown> {
+    try {
+      return await this.client.completeJson({
+        model: this.settings.model,
+        temperature: 0.2,
+        maxTokens: 4096,
+        messages: [
+          { role: 'system', content: TOPIC_QUERY_SYSTEM_PROMPT },
+          { role: 'user', content: JSON.stringify({ topic: text }) },
+        ],
+      });
+    } catch (error) {
+      if (error instanceof LlmClientError && error.code === 'timeout') {
+        throw new GatewayTimeoutException('RouterAI request timed out');
+      }
+      if (error instanceof LlmClientError && error.code === 'http')
+        throw new BadGatewayException(
+          `RouterAI request failed (HTTP ${error.status})`,
+        );
+      if (error instanceof LlmClientError && error.code === 'invalid_response')
+        throw new BadGatewayException('RouterAI returned an invalid response');
+      if (error instanceof LlmClientError && error.code === 'incomplete')
+        throw new BadGatewayException(
+          'RouterAI did not complete topic generation',
+        );
+      if (
+        error instanceof LlmClientError &&
+        ['refusal', 'empty_response'].includes(error.code)
+      )
+        throw new BadGatewayException('RouterAI returned no topic plan');
+      throw new BadGatewayException('RouterAI topic generation failed');
+    }
+  }
+}

@@ -1,0 +1,15 @@
+meta {
+  name: Create current user
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/users/me
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{token}}
+}

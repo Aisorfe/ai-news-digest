@@ -1,0 +1,53 @@
+{
+  "name": "ai-news-digest",
+  "version": "0.0.1",
+  "description": "AI News Digest",
+  "private": true,
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "build": "nest build",
+    "start": "nest start",
+    "start:dev": "nest start --watch",
+    "start:prod": "node dist/main.js",
+    "worker:rss": "node dist/rss-worker.js",
+    "worker:rss:dev": "nest start --entryFile rss-worker --watch",
+    "test:rss-worker": "pnpm build && node --test test/rss-worker*.test.cjs",
+    "typecheck": "tsc --noEmit && tsc --noEmit --project tsconfig.drizzle.json",
+    "test": "pnpm build && node --test test/*.test.cjs",
+    "test:api": "cd bruno && pnpm dlx @usebruno/cli@3.0.0 run --env local --bail",
+    "browser:install": "puppeteer browsers install chrome",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "db:up": "docker compose up -d --wait",
+    "db:down": "docker compose down",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "node scripts/migrate.cjs",
+    "db:studio": "drizzle-kit studio"
+  },
+  "dependencies": {
+    "@mozilla/readability": "0.6.0",
+    "@nestjs/common": "^11.0.0",
+    "@nestjs/config": "^4.0.0",
+    "@nestjs/core": "^11.0.0",
+    "@nestjs/platform-express": "^11.0.0",
+    "@webcrawlerapi/google-news-url-resolver": "0.1.0",
+    "dotenv": "^17.0.0",
+    "drizzle-orm": "^0.44.0",
+    "jsdom": "29.1.1",
+    "pg": "^8.16.0",
+    "puppeteer": "25.18.1",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2"
+  },
+  "devDependencies": {
+    "@nestjs/cli": "^11.0.0",
+    "@types/node": "^22.0.0",
+    "@types/pg": "^8.15.0",
+    "drizzle-kit": "^0.31.0",
+    "prettier": "^3.5.0",
+    "typescript": "^5.8.0"
+  }
+}
