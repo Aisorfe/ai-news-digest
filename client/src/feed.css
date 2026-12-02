@@ -58,10 +58,22 @@ body {
 }
 
 .sidebar-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
   margin: 0 12px 9px;
   font-size: 13px;
   font-weight: 650;
   color: #a7b6d2;
+}
+
+.add-topic-button.ant-btn {
+  color: #d3e1ff;
+}
+
+.add-topic-button.ant-btn:hover {
+  color: #fff;
+  background: #244480;
 }
 
 .topic-menu-item {

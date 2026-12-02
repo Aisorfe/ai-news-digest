@@ -3,3 +3,4 @@ export function apiFetch(path: `/${string}`, init: RequestInit = {}) {
   headers.set('Authorization', 'Bearer local-alice');
   return fetch(`/api${path}`, { ...init, headers });
 }
+export type Topic = { id: string; text: string; createdAt: string };

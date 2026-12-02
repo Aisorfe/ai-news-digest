@@ -1,6 +1,7 @@
 import {
   AppstoreOutlined,
   FileTextOutlined,
+  PlusOutlined,
   ReloadOutlined,
   TagsOutlined,
 } from '@ant-design/icons';
@@ -19,7 +20,8 @@ import {
   Typography,
 } from 'antd';
 import { useEffect, useState } from 'react';
-import { apiFetch } from './api';
+import { apiFetch, type Topic } from './api';
+import { CreateTopicModal } from './create-topic-modal';
 
 type Sort = 'updated' | 'publishedAt' | 'articleCount';
 
@@ -125,33 +127,64 @@ function EventCard({ event }: { event: FeedEvent }) {
   );
 }
 
+async function loadJson<T>(
+  path: `/${string}`,
+  signal: AbortSignal,
+): Promise<T> {
+  const response = await apiFetch(path, { signal });
+  if (!response.ok) {
+    throw new Error(
+      response.status === 401
+        ? 'Локальная авторизация недоступна. Проверьте, что API запущен с AUTH_MODE=mock.'
+        : `API вернул ошибку HTTP ${response.status}.`,
+    );
+  }
+  return response.json();
+}
+
 export function Feed() {
   const [sort, setSort] = useState<Sort>('updated');
-  const [topic, setTopic] = useState<string>();
+  const [topicId, setTopicId] = useState<string>();
+  const [newTopicOpen, setNewTopicOpen] = useState(false);
+  const [topics, setTopics] = useState<Topic[]>([]);
+  const [topicsError, setTopicsError] = useState(false);
   const [revision, setRevision] = useState(0);
   const [events, setEvents] = useState<FeedEvent[]>([]);
+  const [allEvents, setAllEvents] = useState<FeedEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
 
   useEffect(() => {
     const controller = new AbortController();
-    const path =
-      sort === 'updated'
-        ? '/users/me/feed'
-        : (`/users/me/feed?sort=${sort}` as const);
+    setTopicsError(false);
+    void loadJson<Topic[]>('/users/me/topics', controller.signal)
+      .then((result) => {
+        if (!controller.signal.aborted) setTopics(result);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setTopicsError(true);
+      });
+    return () => controller.abort();
+  }, [revision]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const params = new URLSearchParams();
+    if (sort !== 'updated') params.set('sort', sort);
+    if (topicId !== undefined) params.set('topicId', topicId);
+    const path = params.size
+      ? (`/users/me/feed?${params}` as const)
+      : '/users/me/feed';
+
     async function load() {
       setLoading(true);
       setError(undefined);
       try {
-        const response = await apiFetch(path, { signal: controller.signal });
-        if (!response.ok)
-          throw new Error(
-            response.status === 401
-              ? 'Локальная авторизация недоступна. Проверьте, что API запущен с AUTH_MODE=mock.'
-              : `API вернул ошибку HTTP ${response.status}.`,
-          );
-        const feed: FeedEvent[] = await response.json();
-        if (!controller.signal.aborted) setEvents(feed);
+        const feed = await loadJson<FeedEvent[]>(path, controller.signal);
+        if (!controller.signal.aborted) {
+          setEvents(feed);
+          if (topicId === undefined) setAllEvents(feed);
+        }
       } catch (cause) {
         if (!controller.signal.aborted)
           setError(
@@ -167,19 +200,25 @@ export function Feed() {
     }
     void load();
     return () => controller.abort();
-  }, [sort, revision]);
+  }, [sort, topicId, revision]);
+
+  useEffect(() => {
+    if (topicId === undefined) return;
+    const controller = new AbortController();
+    void loadJson<FeedEvent[]>('/users/me/feed', controller.signal)
+      .then((result) => {
+        if (!controller.signal.aborted) setAllEvents(result);
+      })
+      .catch(() => {
+        // The selected feed and topic list remain usable with the last counts.
+      });
+    return () => controller.abort();
+  }, [topicId, revision]);
 
   const topicCounts = new Map<string, number>();
-  for (const event of events)
+  for (const event of allEvents)
     for (const name of event.topics)
       topicCounts.set(name, (topicCounts.get(name) ?? 0) + 1);
-  const topics = [...topicCounts].sort(([a], [b]) => a.localeCompare(b, 'ru'));
-  const selectedTopic =
-    topic !== undefined && topicCounts.has(topic) ? topic : undefined;
-  const visible =
-    selectedTopic === undefined
-      ? events
-      : events.filter((event) => event.topics.includes(selectedTopic));
   const refresh = () => setRevision((value) => value + 1);
 
   return (
@@ -192,40 +231,58 @@ export function Feed() {
           <span>AI News Digest</span>
         </div>
         <nav aria-label="Темы ленты">
-          <div className="sidebar-heading">Темы</div>
+          <div className="sidebar-heading">
+            <span>Темы</span>
+            <Button
+              type="text"
+              size="small"
+              className="add-topic-button"
+              icon={<PlusOutlined />}
+              onClick={() => setNewTopicOpen(true)}
+            >
+              Новая тема
+            </Button>
+          </div>
           <Menu
             mode="inline"
             theme="dark"
-            selectedKeys={[
-              selectedTopic === undefined ? 'all' : `topic:${selectedTopic}`,
-            ]}
-            onClick={({ key }) =>
-              setTopic(key === 'all' ? undefined : key.slice('topic:'.length))
-            }
+            selectedKeys={[topicId === undefined ? 'all' : topicId]}
+            onClick={({ key }) => setTopicId(key === 'all' ? undefined : key)}
             items={[
               {
                 key: 'all',
                 icon: <AppstoreOutlined />,
                 label: (
                   <span className="topic-menu-item">
-                    Все события <span>{events.length}</span>
+                    Все события <span>{allEvents.length}</span>
                   </span>
                 ),
               },
-              ...topics.map(([name, count]) => ({
-                key: `topic:${name}`,
+              ...topics.map(({ id, text }) => ({
+                key: id,
                 icon: <TagsOutlined />,
                 label: (
                   <span className="topic-menu-item">
-                    <span className="topic-name" title={name}>
-                      {name}
+                    <span className="topic-name" title={text}>
+                      {text}
                     </span>
-                    <span>{count}</span>
+                    <span>{topicCounts.get(text) ?? 0}</span>
                   </span>
                 ),
               })),
             ]}
           />
+          {topicsError && (
+            <Alert
+              type="error"
+              title="Не удалось загрузить темы"
+              action={
+                <Button size="small" onClick={refresh}>
+                  Повторить
+                </Button>
+              }
+            />
+          )}
         </nav>
       </aside>
 
@@ -247,7 +304,7 @@ export function Feed() {
                 ? 'Загрузка событий…'
                 : error
                   ? ''
-                  : `Событий: ${visible.length}`}
+                  : `Событий: ${events.length}`}
             </Typography.Text>
             <div className="feed-controls">
               <Select<Sort>
@@ -293,19 +350,37 @@ export function Feed() {
                 description={error}
                 action={<Button onClick={refresh}>Повторить</Button>}
               />
-            ) : visible.length === 0 ? (
+            ) : events.length === 0 ? (
               <Card className="event-card feed-empty">
                 <Empty
                   image={Empty.PRESENTED_IMAGE_SIMPLE}
-                  description="В ленте пока нет событий"
+                  description={
+                    topicId === undefined
+                      ? 'В ленте пока нет событий'
+                      : 'По этой теме пока нет событий'
+                  }
                 />
               </Card>
             ) : (
-              visible.map((event) => <EventCard key={event.id} event={event} />)
+              events.map((event) => <EventCard key={event.id} event={event} />)
             )}
           </section>
         </div>
       </Layout.Content>
+      <CreateTopicModal
+        open={newTopicOpen}
+        onClose={() => setNewTopicOpen(false)}
+        onCreated={(created) => {
+          setTopics((previous) =>
+            previous.some(({ id }) => id === created.id)
+              ? previous
+              : [...previous, created],
+          );
+          setTopicId(created.id);
+          setNewTopicOpen(false);
+          refresh();
+        }}
+      />
     </Layout>
   );
 }

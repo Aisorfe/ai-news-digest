@@ -1,4 +1,4 @@
-import { Body, Controller, Post, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Post, Res, UseGuards } from '@nestjs/common';
 import { AuthGuard, CurrentUser } from '../auth/auth';
 import type { AuthenticatedUser } from '../auth/authenticated-user';
 import { CreateTopicDto, CreateTopicPipe } from './create-topic.dto';
@@ -8,6 +8,11 @@ import { TopicsService } from './topics.service';
 @UseGuards(AuthGuard)
 export class TopicsController {
   constructor(private readonly topics: TopicsService) {}
+
+  @Get()
+  list(@CurrentUser() user: AuthenticatedUser) {
+    return this.topics.list(user);
+  }
 
   @Post()
   async create(

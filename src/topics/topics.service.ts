@@ -38,6 +38,11 @@ export class TopicsService {
     this.sourceParams = settings.SEARCH_SOURCE_PARAMS;
   }
 
+  async list(identity: AuthenticatedUser): Promise<TopicResponse[]> {
+    const topics = await this.repository.list(validateIdentity(identity));
+    return topics.map((topic) => this.topicResponse(topic));
+  }
+
   async create(identity: AuthenticatedUser, body: unknown) {
     const current = validateIdentity(identity);
     const { text } = parseCreateTopic(body);
@@ -76,11 +81,15 @@ export class TopicsService {
   ): { created: boolean; topic: TopicResponse } {
     return {
       created,
-      topic: {
-        id: topic.id,
-        text: topic.text,
-        createdAt: topic.createdAt.toISOString(),
-      },
+      topic: this.topicResponse(topic),
     };
+  }
+
+  private topicResponse(topic: {
+    id: string;
+    text: string;
+    createdAt: Date;
+  }): TopicResponse {
+    return { ...topic, createdAt: topic.createdAt.toISOString() };
   }
 }

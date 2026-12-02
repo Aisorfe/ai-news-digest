@@ -121,6 +121,19 @@ test(
         async () => {
           await reset();
           assert.equal(
+            (await request(app, 'GET', '/users/me/topics')).status,
+            401,
+          );
+          const empty = await request(
+            app,
+            'GET',
+            '/users/me/topics',
+            undefined,
+            aliceHeaders,
+          );
+          assert.equal(empty.status, 200);
+          assert.deepEqual(empty.body, []);
+          assert.equal(
             (await request(app, 'POST', '/users/me/topics', body)).status,
             401,
           );
@@ -214,6 +227,20 @@ test(
           assert.equal(alice.status, 201);
           assert.equal(bob.status, 201);
           assert.notEqual(alice.body.id, bob.body.id);
+          for (const [headers, expected] of [
+            [aliceHeaders, alice.body],
+            [bobHeaders, bob.body],
+          ]) {
+            const response = await request(
+              app,
+              'GET',
+              '/users/me/topics',
+              undefined,
+              headers,
+            );
+            assert.equal(response.status, 200);
+            assert.deepEqual(response.body, [expected]);
+          }
           assert.deepEqual(await counts(), {
             topics: 2,
             subscriptions: 2,

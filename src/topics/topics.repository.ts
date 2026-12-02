@@ -1,5 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { and, eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service';
 import {
   users,
@@ -21,6 +21,21 @@ const topicFields = {
 @Injectable()
 export class TopicsRepository {
   constructor(private readonly database: DatabaseService) {}
+
+  list(identity: AuthenticatedUser) {
+    return this.database.db
+      .select(topicFields)
+      .from(users)
+      .innerJoin(userTopics, eq(userTopics.userId, users.id))
+      .innerJoin(topics, eq(topics.id, userTopics.topicId))
+      .where(
+        and(
+          eq(users.authIssuer, identity.iss),
+          eq(users.authSubject, identity.sub),
+        ),
+      )
+      .orderBy(asc(topics.topicText), asc(topics.id));
+  }
 
   async findUser(identity: AuthenticatedUser) {
     const [user] = await this.database.db
