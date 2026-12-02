@@ -14,6 +14,9 @@ import { GoogleNewsRssAdapter } from './google-news-rss.adapter';
 import { GoogleNewsLinkCacheRepository } from './google-news-link-cache.repository';
 import { RssWorkerRepository } from './rss-worker.repository';
 import { RssWorkerService } from './rss-worker.service';
+import { TopicEventRepository } from './topic-event.repository';
+import { TopicEventMatcher } from './topic-event-matcher';
+import { TopicEventMatchingService } from './topic-event-matching.service';
 import { validateRssWorkerEnvironment } from './rss-worker.config';
 
 @Module({
@@ -38,6 +41,9 @@ import { validateRssWorkerEnvironment } from './rss-worker.config';
     ArticleSummaryEmbedder,
     EventSimilarityRepository,
     ArticleProcessingService,
+    TopicEventRepository,
+    TopicEventMatcher,
+    TopicEventMatchingService,
   ],
 })
 export class RssWorkerModule {}

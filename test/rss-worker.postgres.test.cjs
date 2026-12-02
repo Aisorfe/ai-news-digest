@@ -8,7 +8,12 @@ const path = require('node:path');
 const { Pool } = require('pg');
 const { drizzle } = require('drizzle-orm/node-postgres');
 const { ConfigService } = require('@nestjs/config');
-const { Logger } = require('@nestjs/common');
+const { Logger, Module, UnauthorizedException } = require('@nestjs/common');
+const { NestFactory } = require('@nestjs/core');
+const { AuthGuard, Authenticator } = require('../dist/auth/auth');
+const { EventsRepository } = require('../dist/events/events.repository');
+const { FeedController } = require('../dist/events/feed.controller');
+const { request } = require('./users.helpers.cjs');
 const {
   RssWorkerRepository,
 } = require('../dist/rss-worker/rss-worker.repository');
@@ -23,6 +28,10 @@ const {
   GoogleNewsLinkCacheRepository,
 } = require('../dist/rss-worker/google-news-link-cache.repository');
 const { RssWorkerService } = require('../dist/rss-worker/rss-worker.service');
+const {
+  TopicEventRepository,
+} = require('../dist/rss-worker/topic-event.repository');
+const { TopicEventMatcher } = require('../dist/rss-worker/topic-event-matcher');
 Logger.overrideLogger(false);
 const denied = (error) =>
   ['EPERM', 'EACCES'].includes(error.code) || error.errors?.some(denied);
@@ -125,6 +134,10 @@ test(
         'topic_search_queries',
         'articles',
         'query_articles',
+        'stories',
+        'events',
+        'event_articles',
+        'topic_events',
       ];
       for (const table of tables) {
         const statement = migration.match(
@@ -134,7 +147,7 @@ test(
         await pool.query(statement[0]);
       }
       for (const statement of migration.matchAll(
-        /ALTER TABLE "(?:user_topics|topic_search_queries|query_articles)"[^;]+;/g,
+        /ALTER TABLE "(?:user_topics|topic_search_queries|query_articles|events|event_articles|topic_events)"[^;]+;/g,
       )) {
         await pool.query(statement[0].replaceAll('"public".', `"${schema}".`));
       }
@@ -176,7 +189,7 @@ test(
       };
       const reset = async () => {
         await pool.query(
-          'TRUNCATE users,topics,search_queries,articles,google_news_link_cache CASCADE',
+          'TRUNCATE users,topics,search_queries,articles,events,google_news_link_cache CASCADE',
         );
         calls.clear();
         articleRequests = 0;
@@ -228,6 +241,270 @@ test(
             'SELECT (SELECT count(*)::int FROM articles) AS articles,(SELECT count(*)::int FROM query_articles) AS links',
           )
         ).rows[0];
+
+      await t.test(
+        'feed respects identity, current matches and subscription preferences',
+        async () => {
+          await reset();
+          const [alice, bob] = (
+            await pool.query(
+              "INSERT INTO users(auth_issuer,auth_subject,summary_length) VALUES ('feed-test','alice','short'),('feed-test','bob','standard') RETURNING id",
+            )
+          ).rows;
+          const normal = await addTopic('normal', false);
+          const critical = await addTopic('critical', false);
+          const other = await addTopic('other user', false);
+          await pool.query(
+            'INSERT INTO user_topics(user_id,topic_id,critical_only) VALUES ($1,$2,false),($1,$3,true),($4,$5,false)',
+            [alice.id, normal, critical, bob.id, other],
+          );
+          const addEvent = async (title, day) =>
+            (
+              await pool.query(
+                "INSERT INTO events(title,facts,summary_short,summary_standard,summary_version,last_material_update_at) VALUES ($1,'{}',$2,$3,1,$4) RETURNING id",
+                [
+                  title,
+                  'Short ' + title,
+                  'Standard ' + title,
+                  new Date(Date.UTC(2026, 0, day)),
+                ],
+              )
+            ).rows[0].id;
+          const [older, newer, excluded, stale] = await Promise.all([
+            addEvent('older', 1),
+            addEvent('newer', 2),
+            addEvent('excluded', 3),
+            addEvent('stale', 4),
+          ]);
+          await pool.query(
+            'INSERT INTO topic_events(topic_id,criteria_version,event_id,event_version,is_match,is_critical) VALUES ($1,1,$4,1,true,false),($2,1,$4,1,true,true),($2,1,$5,1,true,true),($2,1,$6,1,true,false),($1,1,$6,1,false,false),($3,1,$6,1,true,false),($1,1,$7,1,true,false)',
+            [normal, critical, other, older, newer, excluded, stale],
+          );
+          await pool.query(
+            'UPDATE events SET version=2, summary_version=2 WHERE id=$1',
+            [stale],
+          );
+          await pool.query(
+            "WITH source AS (INSERT INTO articles(canonical_url,title) VALUES ('https://publisher.example/source','Source') RETURNING id) INSERT INTO event_articles(event_id,article_id) SELECT $1,id FROM source",
+            [older],
+          );
+          class FeedTestModule {}
+          Module({
+            controllers: [FeedController],
+            providers: [
+              AuthGuard,
+              {
+                provide: EventsRepository,
+                useValue: new EventsRepository({ db: drizzle(pool) }),
+              },
+              {
+                provide: Authenticator,
+                useValue: {
+                  async authenticate(context) {
+                    const token = context.switchToHttp().getRequest()
+                      .headers.authorization;
+                    if (!['Bearer alice', 'Bearer bob'].includes(token))
+                      throw new UnauthorizedException();
+                    return { iss: 'feed-test', sub: token.slice(7) };
+                  },
+                },
+              },
+            ],
+          })(FeedTestModule);
+          const app = await NestFactory.create(FeedTestModule, {
+            logger: false,
+            abortOnError: false,
+          });
+          try {
+            await app.init();
+            const feed = (token, topicId, sort) => {
+              const params = new URLSearchParams();
+              if (topicId !== undefined) params.set('topicId', topicId);
+              if (sort !== undefined) params.set('sort', sort);
+              return request(
+                app,
+                'GET',
+                '/users/me/feed?' + params,
+                undefined,
+                token ? { authorization: 'Bearer ' + token } : {},
+              );
+            };
+            assert.equal((await feed()).status, 401);
+            const aliceFeed = await feed('alice');
+            assert.equal(aliceFeed.status, 200);
+            assert.deepEqual(
+              aliceFeed.body.map(({ id, summary, topics }) => ({
+                id,
+                summary,
+                topics,
+              })),
+              [
+                { id: newer, summary: 'Short newer', topics: ['critical'] },
+                {
+                  id: older,
+                  summary: 'Short older',
+                  topics: ['critical', 'normal'],
+                },
+              ],
+            );
+            assert.deepEqual(aliceFeed.body[0].articles, []);
+            assert.deepEqual(
+              aliceFeed.body[1].articles.map(
+                ({ canonicalUrl }) => canonicalUrl,
+              ),
+              ['https://publisher.example/source'],
+            );
+            const [bobEvent] = (await feed('bob')).body;
+            assert.equal(bobEvent.summary, 'Standard excluded');
+            assert.deepEqual(bobEvent.topics, ['other user']);
+            const filtered = await feed('alice', normal);
+            assert.equal(filtered.status, 200);
+            assert.deepEqual(filtered.body, [aliceFeed.body[1]]);
+            assert.deepEqual((await feed('alice', other)).body, []);
+            assert.deepEqual((await feed('alice', randomUUID())).body, []);
+            assert.equal((await feed('alice', 'invalid')).status, 400);
+            assert.equal(
+              (await feed('alice', undefined, 'invalid')).status,
+              400,
+            );
+            await pool.query(
+              "UPDATE articles SET published_at='2026-01-01T00:00:00Z' WHERE canonical_url='https://publisher.example/source'",
+            );
+            assert.deepEqual(
+              (await feed('alice', critical, 'publishedAt')).body.map(
+                ({ id }) => id,
+              ),
+              [older, newer],
+            );
+            await pool.query(
+              "WITH source AS (INSERT INTO articles(canonical_url,title,published_at) VALUES ('https://publisher.example/new','New','2026-01-03T00:00:00Z') RETURNING id) INSERT INTO event_articles(event_id,article_id) SELECT $1,id FROM source",
+              [newer],
+            );
+            await pool.query(
+              "WITH source AS (INSERT INTO articles(canonical_url,title) VALUES ('https://publisher.example/undated','Undated') RETURNING id) INSERT INTO event_articles(event_id,article_id) SELECT $1,id FROM source",
+              [older],
+            );
+            assert.deepEqual(
+              (await feed('alice', critical, 'publishedAt')).body.map(
+                ({ id }) => id,
+              ),
+              [newer, older],
+            );
+            assert.deepEqual(
+              (await feed('alice', critical, 'articleCount')).body.map(
+                ({ id }) => id,
+              ),
+              [older, newer],
+            );
+            await pool.query(
+              'UPDATE topics SET criteria_version=2 WHERE id=$1',
+              [other],
+            );
+            assert.deepEqual((await feed('bob')).body, []);
+          } finally {
+            await app.close();
+          }
+        },
+      );
+
+      await t.test(
+        'topic matching deduplicates candidate paths and keys decisions by current versions',
+        async () => {
+          await reset();
+          const firstTopic = await addTopic('first matching topic');
+          const secondTopic = await addTopic('second matching topic');
+          await addTopic('unrelated topic');
+          const firstQuery = await addQuery('match-first');
+          const secondQuery = await addQuery('match-second');
+          await link(firstQuery, firstTopic);
+          await link(secondQuery, firstTopic);
+          await link(secondQuery, secondTopic);
+          const worker = newWorker();
+          await worker.runOnce();
+          await worker.beforeApplicationShutdown();
+          const { id: articleId } = (
+            await pool.query('SELECT id FROM articles')
+          ).rows[0];
+          const { id: eventId } = (
+            await pool.query(
+              "INSERT INTO events(title,facts,summary_short,summary_standard,summary_version) VALUES ('event','{}','Short','Standard',1) RETURNING id",
+            )
+          ).rows[0];
+          await pool.query(
+            'INSERT INTO event_articles(event_id,article_id) VALUES ($1,$2)',
+            [eventId, articleId],
+          );
+          const repository = new TopicEventRepository({ db: drizzle(pool) });
+          const firstPage = await repository.findPending(1);
+          const secondPage = await repository.findPending(10, firstPage[0]);
+          const candidates = [...firstPage, ...secondPage];
+          assert.deepEqual(
+            new Set(candidates.map(({ topicId }) => topicId)),
+            new Set([firstTopic, secondTopic]),
+          );
+          assert.equal(candidates.length, 2);
+          const signal = new AbortController().signal;
+          let calls = 0;
+          const matcher = new TopicEventMatcher(settings, {
+            async complete(request) {
+              assert.equal(request.responseFormat, 'json_object');
+              assert.equal(request.signal, signal);
+              assert.deepEqual(JSON.parse(request.messages[1].content), {
+                event: { summary: 'Standard' },
+                matchCriteria: {},
+              });
+              return { content: JSON.stringify({ isMatch: calls++ === 0 }) };
+            },
+          });
+          for (const candidate of candidates) {
+            const result = await matcher.match(
+              candidate.summaryStandard,
+              candidate.matchCriteria,
+              signal,
+            );
+            assert.equal(
+              await repository.save(candidate, result.isMatch),
+              true,
+            );
+            assert.equal(
+              await repository.save(candidate, !result.isMatch),
+              false,
+            );
+          }
+          assert.equal(calls, 2);
+          assert.deepEqual(await repository.findPending(10), []);
+          assert.deepEqual(
+            (
+              await pool.query(
+                'SELECT is_match, is_critical FROM topic_events ORDER BY is_match',
+              )
+            ).rows,
+            [
+              { is_match: false, is_critical: false },
+              { is_match: true, is_critical: false },
+            ],
+          );
+          await pool.query('UPDATE events SET version=2 WHERE id=$1', [
+            eventId,
+          ]);
+          assert.deepEqual(await repository.findPending(10), []);
+          assert.equal(await repository.save(candidates[0], true), false);
+          await pool.query('UPDATE events SET summary_version=2 WHERE id=$1', [
+            eventId,
+          ]);
+          await pool.query('UPDATE topics SET criteria_version=2 WHERE id=$1', [
+            firstTopic,
+          ]);
+          const updated = await repository.findPending(10);
+          assert.equal(updated.length, 2);
+          assert.ok(updated.every(({ eventVersion }) => eventVersion === 2));
+          assert.equal(
+            updated.find(({ topicId }) => topicId === firstTopic)
+              .criteriaVersion,
+            2,
+          );
+        },
+      );
 
       await t.test(
         'shared query is polled once, unsubscribed queries are skipped',

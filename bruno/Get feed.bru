@@ -1,0 +1,20 @@
+meta {
+  name: Get feed
+  type: http
+  seq: 6
+}
+
+get {
+  url: {{baseUrl}}/users/me/feed?topicId=a544caf9-9be9-4739-8617-347c717a9a06&sort=articleCount
+  body: none
+  auth: bearer
+}
+
+params:query {
+  topicId: a544caf9-9be9-4739-8617-347c717a9a06
+  sort: articleCount
+}
+
+auth:bearer {
+  token: {{token}}
+}

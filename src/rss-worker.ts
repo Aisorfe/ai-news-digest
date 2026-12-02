@@ -4,6 +4,7 @@ import { NestFactory } from '@nestjs/core';
 import { RssWorkerModule } from './rss-worker/rss-worker.module';
 import { RssWorkerService } from './rss-worker/rss-worker.service';
 import { ArticleProcessingService } from './rss-worker/article-processing.service';
+import { TopicEventMatchingService } from './rss-worker/topic-event-matching.service';
 import { RssWorkerLogger } from './rss-worker/rss-worker.logger';
 
 async function bootstrap() {
@@ -26,6 +27,7 @@ async function bootstrap() {
     await Promise.all([
       app.get(RssWorkerService).run(),
       app.get(ArticleProcessingService).run(),
+      app.get(TopicEventMatchingService).run(),
     ]);
   } finally {
     await close();
