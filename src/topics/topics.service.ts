@@ -43,6 +43,13 @@ export class TopicsService {
     return topics.map((topic) => this.topicResponse(topic));
   }
 
+  async remove(identity: AuthenticatedUser, topicId: string): Promise<void> {
+    await this.repository.removeSubscription(
+      validateIdentity(identity),
+      topicId,
+    );
+  }
+
   async create(identity: AuthenticatedUser, body: unknown) {
     const current = validateIdentity(identity);
     const { text } = parseCreateTopic(body);

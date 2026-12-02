@@ -94,7 +94,10 @@ function request(app, method, url, body, headers = {}) {
       const payload = raw.slice(raw.indexOf('\r\n\r\n') + 4);
       socket.destroy();
       try {
-        resolve({ status: res.statusCode, body: JSON.parse(payload) });
+        resolve({
+          status: res.statusCode,
+          body: payload ? JSON.parse(payload) : undefined,
+        });
       } catch (error) {
         reject(error);
       }

@@ -1,5 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, exists } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service';
 import {
   users,
@@ -35,6 +35,26 @@ export class TopicsRepository {
         ),
       )
       .orderBy(asc(topics.topicText), asc(topics.id));
+  }
+
+  async removeSubscription(
+    identity: AuthenticatedUser,
+    topicId: string,
+  ): Promise<void> {
+    const db = this.database.db;
+    const owner = db
+      .select({ id: users.id })
+      .from(users)
+      .where(
+        and(
+          eq(users.id, userTopics.userId),
+          eq(users.authIssuer, identity.iss),
+          eq(users.authSubject, identity.sub),
+        ),
+      );
+    await db
+      .delete(userTopics)
+      .where(and(eq(userTopics.topicId, topicId), exists(owner)));
   }
 
   async findUser(identity: AuthenticatedUser) {

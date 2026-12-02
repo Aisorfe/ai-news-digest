@@ -251,6 +251,88 @@ test(
       );
 
       await t.test(
+        'DELETE removes only the authenticated subscription and can be repeated',
+        async () => {
+          await reset();
+          await createUser('alice');
+          const bob = await createUser('bob');
+          const topic = (
+            await request(app, 'POST', '/users/me/topics', body, aliceHeaders)
+          ).body;
+          const url = '/users/me/topics/' + topic.id;
+          assert.equal((await request(app, 'DELETE', url)).status, 401);
+          assert.equal(
+            (
+              await request(
+                app,
+                'DELETE',
+                '/users/me/topics/invalid',
+                undefined,
+                aliceHeaders,
+              )
+            ).status,
+            400,
+          );
+          assert.equal(
+            (await request(app, 'DELETE', url, undefined, bobHeaders)).status,
+            204,
+          );
+          assert.deepEqual(
+            (
+              await request(
+                app,
+                'GET',
+                '/users/me/topics',
+                undefined,
+                aliceHeaders,
+              )
+            ).body,
+            [topic],
+          );
+          await pool.query(
+            'INSERT INTO user_topics(user_id,topic_id) VALUES ($1,$2)',
+            [bob.id, topic.id],
+          );
+          for (let attempt = 0; attempt < 2; attempt++)
+            assert.equal(
+              (await request(app, 'DELETE', url, undefined, aliceHeaders))
+                .status,
+              204,
+            );
+          assert.deepEqual(
+            (
+              await request(
+                app,
+                'GET',
+                '/users/me/topics',
+                undefined,
+                aliceHeaders,
+              )
+            ).body,
+            [],
+          );
+          assert.deepEqual(
+            (
+              await request(
+                app,
+                'GET',
+                '/users/me/topics',
+                undefined,
+                bobHeaders,
+              )
+            ).body,
+            [topic],
+          );
+          assert.deepEqual(await counts(), {
+            topics: 1,
+            subscriptions: 1,
+            queries: 5,
+            links: 5,
+          });
+        },
+      );
+
+      await t.test(
         'reusing search queries preserves every scheduling and polling field',
         async () => {
           await reset();

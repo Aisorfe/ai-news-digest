@@ -1,4 +1,15 @@
-import { Body, Controller, Get, Post, Res, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Res,
+  UseGuards,
+} from '@nestjs/common';
 import { AuthGuard, CurrentUser } from '../auth/auth';
 import type { AuthenticatedUser } from '../auth/authenticated-user';
 import { CreateTopicDto, CreateTopicPipe } from './create-topic.dto';
@@ -12,6 +23,15 @@ export class TopicsController {
   @Get()
   list(@CurrentUser() user: AuthenticatedUser) {
     return this.topics.list(user);
+  }
+
+  @Delete(':topicId')
+  @HttpCode(204)
+  async remove(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('topicId', ParseUUIDPipe) topicId: string,
+  ): Promise<void> {
+    await this.topics.remove(user, topicId);
   }
 
   @Post()

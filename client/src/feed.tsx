@@ -1,5 +1,6 @@
 import {
   AppstoreOutlined,
+  DeleteOutlined,
   FileTextOutlined,
   PlusOutlined,
   ReloadOutlined,
@@ -16,12 +17,14 @@ import {
   Menu,
   Select,
   Skeleton,
+  Switch,
   Tag,
   Typography,
 } from 'antd';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { apiFetch, type Topic } from './api';
 import { CreateTopicModal } from './create-topic-modal';
+import { DeleteTopicModal } from './delete-topic-modal';
 
 type Sort = 'updated' | 'publishedAt' | 'articleCount';
 
@@ -54,7 +57,11 @@ function articleCountLabel(count: number) {
   return `${count} ${form === 'one' ? 'статья' : form === 'few' ? 'статьи' : 'статей'}`;
 }
 
-function EventCard({ event }: { event: FeedEvent }) {
+function isHotEvent(event: FeedEvent) {
+  return event.articles.length > 3;
+}
+
+function EventCard({ event, isNew }: { event: FeedEvent; isNew: boolean }) {
   const publication = event.articles.reduce<number | undefined>(
     (latest, article) => {
       if (!article.publishedAt) return latest;
@@ -67,9 +74,19 @@ function EventCard({ event }: { event: FeedEvent }) {
 
   return (
     <article>
-      <Card className="event-card">
+      <Card className={isNew ? 'event-card event-card-new' : 'event-card'}>
         <div className="event-meta">
           <div className="event-topics">
+            {isHotEvent(event) && (
+              <span
+                role="img"
+                aria-label="Горячее событие"
+                title="Больше трёх статей"
+              >
+                🔥
+              </span>
+            )}
+            {isNew && <Tag className="new-event-tag">Новое</Tag>}
             {event.topics.map((topic) => (
               <Tag key={topic}>{topic}</Tag>
             ))}
@@ -144,12 +161,18 @@ async function loadJson<T>(
 
 export function Feed() {
   const [sort, setSort] = useState<Sort>('updated');
+  const [hotOnly, setHotOnly] = useState(false);
   const [topicId, setTopicId] = useState<string>();
   const [newTopicOpen, setNewTopicOpen] = useState(false);
+  const [topicToDelete, setTopicToDelete] = useState<Topic>();
   const [topics, setTopics] = useState<Topic[]>([]);
   const [topicsError, setTopicsError] = useState(false);
   const [revision, setRevision] = useState(0);
   const [events, setEvents] = useState<FeedEvent[]>([]);
+  const [newEventIds, setNewEventIds] = useState<Set<string>>(new Set());
+  const seenFeed = useRef<
+    { topicId: string | undefined; ids: Set<string> } | undefined
+  >(undefined);
   const [allEvents, setAllEvents] = useState<FeedEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
@@ -176,17 +199,46 @@ export function Feed() {
       ? (`/users/me/feed?${params}` as const)
       : '/users/me/feed';
 
+    if (seenFeed.current?.topicId !== topicId) {
+      seenFeed.current = undefined;
+      setNewEventIds(new Set());
+    }
+
+    let inFlight = false;
     async function load() {
-      setLoading(true);
-      setError(undefined);
+      if (inFlight) return;
+      inFlight = true;
+      const previous = seenFeed.current;
+      if (!previous) setLoading(true);
       try {
-        const feed = await loadJson<FeedEvent[]>(path, controller.signal);
+        const [feed, all] = await Promise.all([
+          loadJson<FeedEvent[]>(path, controller.signal),
+          topicId === undefined
+            ? undefined
+            : loadJson<FeedEvent[]>('/users/me/feed', controller.signal).catch(
+                () => undefined,
+              ),
+        ]);
         if (!controller.signal.aborted) {
+          const ids = previous?.ids ?? new Set<string>();
+          const additions = previous
+            ? feed.filter(({ id }) => !ids.has(id))
+            : [];
+          for (const { id } of feed) ids.add(id);
+          seenFeed.current = { topicId, ids };
+          if (additions.length) {
+            setNewEventIds(
+              (current) =>
+                new Set([...current, ...additions.map(({ id }) => id)]),
+            );
+          }
           setEvents(feed);
           if (topicId === undefined) setAllEvents(feed);
+          else if (all) setAllEvents(all);
+          setError(undefined);
         }
       } catch (cause) {
-        if (!controller.signal.aborted)
+        if (!controller.signal.aborted && !previous)
           setError(
             cause instanceof TypeError
               ? 'Проверьте, что локальный API запущен.'
@@ -195,31 +247,33 @@ export function Feed() {
                 : 'Повторите попытку.',
           );
       } finally {
+        inFlight = false;
         if (!controller.signal.aborted) setLoading(false);
       }
     }
+    const refreshVisible = () => {
+      if (document.visibilityState === 'visible') void load();
+    };
     void load();
-    return () => controller.abort();
+    const timer = window.setInterval(refreshVisible, 30_000);
+    document.addEventListener('visibilitychange', refreshVisible);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshVisible);
+    };
   }, [sort, topicId, revision]);
-
-  useEffect(() => {
-    if (topicId === undefined) return;
-    const controller = new AbortController();
-    void loadJson<FeedEvent[]>('/users/me/feed', controller.signal)
-      .then((result) => {
-        if (!controller.signal.aborted) setAllEvents(result);
-      })
-      .catch(() => {
-        // The selected feed and topic list remain usable with the last counts.
-      });
-    return () => controller.abort();
-  }, [topicId, revision]);
 
   const topicCounts = new Map<string, number>();
   for (const event of allEvents)
     for (const name of event.topics)
       topicCounts.set(name, (topicCounts.get(name) ?? 0) + 1);
   const refresh = () => setRevision((value) => value + 1);
+  const selectedTopic = topics.find(({ id }) => id === topicId);
+  const sortedTopics = topics.toSorted(
+    (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt),
+  );
+  const visibleEvents = hotOnly ? events.filter(isHotEvent) : events;
 
   return (
     <Layout className="feed-shell">
@@ -258,7 +312,7 @@ export function Feed() {
                   </span>
                 ),
               },
-              ...topics.map(({ id, text }) => ({
+              ...sortedTopics.map(({ id, text }) => ({
                 key: id,
                 icon: <TagsOutlined />,
                 label: (
@@ -304,9 +358,17 @@ export function Feed() {
                 ? 'Загрузка событий…'
                 : error
                   ? ''
-                  : `Событий: ${events.length}`}
+                  : `Событий: ${visibleEvents.length}`}
             </Typography.Text>
             <div className="feed-controls">
+              <label className="hot-filter">
+                <Switch
+                  checked={hotOnly}
+                  onChange={setHotOnly}
+                  aria-label="Только горячие"
+                />
+                <span>Только горячие</span>
+              </label>
               <Select<Sort>
                 aria-label="Сортировка событий"
                 value={sort}
@@ -326,6 +388,15 @@ export function Feed() {
                 onClick={refresh}
                 loading={loading}
               />
+              {selectedTopic && (
+                <Button
+                  danger
+                  icon={<DeleteOutlined />}
+                  aria-label="Удалить тему"
+                  title="Удалить тему"
+                  onClick={() => setTopicToDelete(selectedTopic)}
+                />
+              )}
             </div>
           </div>
 
@@ -350,19 +421,27 @@ export function Feed() {
                 description={error}
                 action={<Button onClick={refresh}>Повторить</Button>}
               />
-            ) : events.length === 0 ? (
+            ) : visibleEvents.length === 0 ? (
               <Card className="event-card feed-empty">
                 <Empty
                   image={Empty.PRESENTED_IMAGE_SIMPLE}
                   description={
-                    topicId === undefined
-                      ? 'В ленте пока нет событий'
-                      : 'По этой теме пока нет событий'
+                    hotOnly
+                      ? 'Горячих событий пока нет'
+                      : topicId === undefined
+                        ? 'В ленте пока нет событий'
+                        : 'По этой теме пока нет событий'
                   }
                 />
               </Card>
             ) : (
-              events.map((event) => <EventCard key={event.id} event={event} />)
+              visibleEvents.map((event) => (
+                <EventCard
+                  key={event.id}
+                  event={event}
+                  isNew={newEventIds.has(event.id)}
+                />
+              ))
             )}
           </section>
         </div>
@@ -381,6 +460,20 @@ export function Feed() {
           refresh();
         }}
       />
+      {topicToDelete && (
+        <DeleteTopicModal
+          topic={topicToDelete}
+          onClose={() => setTopicToDelete(undefined)}
+          onDeleted={(id) => {
+            setTopics((previous) =>
+              previous.filter((topic) => topic.id !== id),
+            );
+            setTopicId((previous) => (previous === id ? undefined : previous));
+            setTopicToDelete(undefined);
+            refresh();
+          }}
+        />
+      )}
     </Layout>
   );
 }

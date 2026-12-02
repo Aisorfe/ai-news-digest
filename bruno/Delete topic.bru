@@ -1,0 +1,19 @@
+meta {
+  name: Delete topic
+  type: http
+  seq: 8
+}
+
+delete {
+  url: {{baseUrl}}/users/me/topics/:topicId
+  body: none
+  auth: bearer
+}
+
+params:path {
+  topicId: 00000000-0000-4000-8000-000000000000
+}
+
+auth:bearer {
+  token: {{token}}
+}

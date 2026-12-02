@@ -86,6 +86,7 @@ body {
 .topic-menu-item > :last-child {
   font-variant-numeric: tabular-nums;
 }
+
 .topic-name {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -141,6 +142,18 @@ body {
   min-width: 185px;
 }
 
+.feed-controls {
+  flex-wrap: wrap;
+}
+
+.hot-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  white-space: nowrap;
+}
+
 .feed-title.ant-typography {
   margin: 0;
   font-size: clamp(29px, 4vw, 43px);
@@ -159,6 +172,17 @@ body {
   box-shadow: 0 2px 6px #14244b06;
 }
 
+.event-card-new.ant-card {
+  border-color: #9ab6fa;
+  background: #f8faff;
+}
+
+.event-topics .new-event-tag.ant-tag {
+  color: #fff;
+  background: #315ee9;
+  border-color: #315ee9;
+}
+
 .event-card > .ant-card-body {
   padding: 21px 23px;
 }
@@ -174,6 +198,7 @@ body {
 }
 .event-topics {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
   gap: 5px 7px;
 }
