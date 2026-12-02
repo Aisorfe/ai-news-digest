@@ -3,6 +3,7 @@ import { ConfigModule } from '@nestjs/config';
 import { AppController } from './app.controller';
 import { validateEnvironment } from './config/environment';
 import { DatabaseModule } from './database/database.module';
+import { EventsModule } from './events/events.module';
 import { UsersModule } from './users/users.module';
 import { TopicsModule } from './topics/topics.module';
 
@@ -15,6 +16,7 @@ import { TopicsModule } from './topics/topics.module';
     DatabaseModule,
     UsersModule,
     TopicsModule,
+    EventsModule,
   ],
   controllers: [AppController],
 })

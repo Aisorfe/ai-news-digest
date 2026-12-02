@@ -1,10 +1,10 @@
 meta {
-  name: Create current user
+  name: Get user
   type: http
-  seq: 1
+  seq: 2
 }
 
-post {
+get {
   url: {{baseUrl}}/users/me
   body: none
   auth: bearer

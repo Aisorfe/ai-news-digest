@@ -1,11 +1,11 @@
 meta {
-  name: Create current user topic
+  name: Update user
   type: http
-  seq: 4
+  seq: 3
 }
 
-post {
-  url: {{baseUrl}}/users/me/topics
+patch {
+  url: {{baseUrl}}/users/me
   body: json
   auth: bearer
 }
@@ -20,6 +20,6 @@ auth:bearer {
 
 body:json {
   {
-    "text": "anthropic"
+    "summaryLength": "standard"
   }
 }
