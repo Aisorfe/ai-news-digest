@@ -155,6 +155,7 @@ test(
         '0001_fearless_lockjaw.sql',
         '0002_purple_thena.sql',
         '0003_swift_thing.sql',
+        '0004_article_summaries.sql',
       ]) {
         await pool.query(
           readFileSync(
@@ -332,6 +333,8 @@ test(
             assert.equal((await feed()).status, 401);
             const aliceFeed = await feed('alice');
             assert.equal(aliceFeed.status, 200);
+            assert.equal(aliceFeed.body[0].summaryShort, 'Short newer');
+            assert.equal(aliceFeed.body[0].summaryStandard, 'Standard newer');
             assert.deepEqual(
               aliceFeed.body.map(({ id, summary, topics }) => ({
                 id,

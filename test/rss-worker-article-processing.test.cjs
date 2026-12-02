@@ -75,9 +75,9 @@ test('article cycle claims at most the configured concurrency and processes in p
       completed.push([
         value.id,
         output.extractedText,
-        output.llmSummary,
+        output.summaryStandard,
         output.eventTitle,
-        output.eventSummaryShort,
+        output.summaryShort,
         output.embedding.length,
         eventId,
       ]);
@@ -95,13 +95,16 @@ test('article cycle claims at most the configured concurrency and processes in p
     {
       async summarize(input) {
         assert.equal(input.body, 'Article body');
-        return 'An event happened.';
+        return {
+          short: 'Event happens',
+          standard: 'An event happened. It had an impact.',
+        };
       },
     },
     {
       model: 'qwen/qwen3-embedding-8b',
       async embed(summary) {
-        assert.equal(summary, 'An event happened.');
+        assert.equal(summary, 'An event happened. It had an impact.');
         return Array(1024).fill(0.5);
       },
     },
@@ -128,18 +131,18 @@ test('article cycle claims at most the configured concurrency and processes in p
     [
       'a',
       'Article body',
-      'An event happened.',
+      'An event happened. It had an impact.',
       'a',
-      'An event happened.',
+      'Event happens',
       1024,
       null,
     ],
     [
       'b',
       'Article body',
-      'An event happened.',
+      'An event happened. It had an impact.',
       'b',
-      'An event happened.',
+      'Event happens',
       1024,
       null,
     ],
@@ -282,19 +285,13 @@ test('embedding failure keeps the summary in the failed article', async () => {
       async complete() {
         completed = true;
       },
-      async finishWithoutText(
-        value,
-        status,
-        reason,
-        extractedText,
-        llmSummary,
-      ) {
+      async finishWithoutText(value, status, reason, extractedText, summaries) {
         failure = {
           id: value.id,
           status,
           reason,
           extractedText,
-          llmSummary,
+          summaries,
         };
         return true;
       },
@@ -312,7 +309,12 @@ test('embedding failure keeps the summary in the failed article', async () => {
         };
       },
     },
-    { summarize: async () => 'Generated summary.' },
+    {
+      summarize: async () => ({
+        short: 'Summary',
+        standard: 'Generated summary.',
+      }),
+    },
     {
       model: 'qwen/qwen3-embedding-8b',
       async embed() {
@@ -329,7 +331,10 @@ test('embedding failure keeps the summary in the failed article', async () => {
     status: 'failed',
     reason: 'Invalid embedding dimensions',
     extractedText: 'Extracted article body',
-    llmSummary: 'Generated summary.',
+    summaries: {
+      summaryStandard: 'Generated summary.',
+      summaryShort: 'Summary',
+    },
   });
   await service.beforeApplicationShutdown();
 });
@@ -374,7 +379,12 @@ test('matched candidate is linked while null is treated as a new event', async (
         };
       },
     },
-    { summarize: async ({ title }) => `Summary for ${title}.` },
+    {
+      summarize: async ({ title }) => ({
+        short: title,
+        standard: `Summary for ${title}.`,
+      }),
+    },
     { model: 'embedding-model', embed: async () => Array(1024).fill(0) },
     { findNearest: async () => [matched] },
     {
@@ -441,7 +451,9 @@ test('parallel articles recheck events after the preceding creation', async () =
         };
       },
     },
-    { summarize: async () => 'Created event.' },
+    {
+      summarize: async () => ({ short: 'Created', standard: 'Created event.' }),
+    },
     { model: 'embedding-model', embed: async () => Array(1024).fill(0) },
     { findNearest: async () => (eventExists ? [candidate] : []) },
     { match: async () => 'created-event' },

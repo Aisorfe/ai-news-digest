@@ -179,7 +179,8 @@ export const articles = pgTable(
     publisher: text('publisher'),
     publishedAt: timestamptz('published_at'),
     extractedText: text('extracted_text'),
-    llmSummary: text('llm_summary'),
+    summaryStandard: text('summary_standard'),
+    summaryShort: text('summary_short'),
     structuredContent:
       jsonb('structured_content').$type<Record<string, unknown>>(),
     processingStatus: text('processing_status').notNull().default('pending'),

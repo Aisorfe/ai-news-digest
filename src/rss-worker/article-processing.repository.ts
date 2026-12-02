@@ -4,6 +4,7 @@ import { DatabaseService } from '../database/database.service';
 import type {
   ArticleCompletionResult,
   ArticleProcessingResult,
+  ArticleSummaries,
   ClaimedArticle,
 } from './article-processing.types';
 import { ARTICLE_EMBEDDING_DIMENSIONS } from './article-summary.embedder';
@@ -74,7 +75,8 @@ export class ArticleProcessingRepository {
       WITH completed AS (
         UPDATE articles
         SET extracted_text = ${output.extractedText},
-            llm_summary = ${output.llmSummary},
+            summary_standard = ${output.summaryStandard},
+            summary_short = ${output.summaryShort},
             processing_status = 'processed',
             last_error = NULL,
             updated_at = clock_timestamp()
@@ -94,8 +96,8 @@ export class ArticleProcessingRepository {
         SELECT ${output.eventTitle},
                '{}'::jsonb,
                ${embedding}::vector,
-               ${output.eventSummaryShort},
-               ${output.llmSummary},
+               ${output.summaryShort},
+               ${output.summaryStandard},
                1
         FROM completed
         WHERE ${matchedEventId}::uuid IS NULL
@@ -135,14 +137,15 @@ export class ArticleProcessingRepository {
     status: 'failed' | 'skipped',
     reason: string,
     extractedText?: string,
-    llmSummary?: string,
+    summaries?: ArticleSummaries,
   ): Promise<boolean> {
     const result = await this.database.db.execute<{ id: string }>(sql`
       UPDATE articles
       SET processing_status = ${status},
           last_error = ${reason},
           extracted_text = COALESCE(${extractedText ?? null}, extracted_text),
-          llm_summary = COALESCE(${llmSummary ?? null}, llm_summary),
+          summary_standard = COALESCE(${summaries?.summaryStandard ?? null}, summary_standard),
+          summary_short = COALESCE(${summaries?.summaryShort ?? null}, summary_short),
           updated_at = clock_timestamp()
       WHERE id = ${article.id}::uuid
         AND processing_status = 'processing'

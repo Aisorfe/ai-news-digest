@@ -2,6 +2,8 @@ require('reflect-metadata');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
+const { readFileSync } = require('node:fs');
+const path = require('node:path');
 const { Pool } = require('pg');
 const { drizzle } = require('drizzle-orm/node-postgres');
 const {
@@ -45,7 +47,7 @@ test(
         connectionString: process.env.TEST_DATABASE_URL,
         connectionTimeoutMillis: 3000,
         max: 4,
-        options: `-c search_path=${schema}`,
+        options: `-c search_path=${schema},public`,
       });
       await pool.query(`
         CREATE TABLE articles (
@@ -70,6 +72,7 @@ test(
           facts jsonb NOT NULL,
           summary_short text,
           summary_standard text,
+          summary_version integer,
           version integer NOT NULL DEFAULT 1,
           occurred_at timestamptz,
           embedding vector
@@ -85,6 +88,23 @@ test(
       `);
       await pool.query(
         "INSERT INTO articles(canonical_url,title) VALUES ('https://example/a','a'),('https://example/b','b'),('https://example/c','c')",
+      );
+      await pool.query(
+        "UPDATE articles SET llm_summary = 'Legacy summary' WHERE canonical_url = 'https://example/a'",
+      );
+      await pool.query(
+        readFileSync(
+          path.join(__dirname, '../drizzle/0004_article_summaries.sql'),
+          'utf8',
+        ),
+      );
+      assert.deepEqual(
+        (
+          await pool.query(
+            "SELECT summary_standard, summary_short FROM articles WHERE canonical_url = 'https://example/a'",
+          )
+        ).rows[0],
+        { summary_standard: 'Legacy summary', summary_short: null },
       );
       const repository = new ArticleProcessingRepository({ db: drizzle(pool) });
       const fixtureEventId = (
@@ -115,9 +135,9 @@ test(
             oldAttempt,
             {
               extractedText: 'old',
-              llmSummary: 'Old summary',
+              summaryStandard: 'Old summary',
               eventTitle: 'Old',
-              eventSummaryShort: 'Old summary.',
+              summaryShort: 'Old summary.',
               embedding: Array(1024).fill(0),
             },
             fixtureEventId,
@@ -130,9 +150,9 @@ test(
           newAttempt,
           {
             extractedText: 'new',
-            llmSummary: 'New summary',
+            summaryStandard: 'New summary',
             eventTitle: 'New',
-            eventSummaryShort: 'New summary.',
+            summaryShort: 'New summary.',
             embedding: Array(1024).fill(0),
           },
           fixtureEventId,
@@ -145,14 +165,15 @@ test(
       );
       const row = (
         await pool.query(
-          'SELECT processing_status,extracted_text,llm_summary FROM articles WHERE id=$1',
+          'SELECT processing_status,extracted_text,summary_standard,summary_short FROM articles WHERE id=$1',
           [oldAttempt.id],
         )
       ).rows[0];
       assert.deepEqual(row, {
         processing_status: 'processed',
         extracted_text: 'new',
-        llm_summary: 'New summary',
+        summary_standard: 'New summary',
+        summary_short: 'New summary.',
       });
 
       const same = [1, ...Array(1023).fill(0)];
@@ -188,9 +209,9 @@ test(
         linkedArticle,
         {
           extractedText: 'text',
-          llmSummary: 'summary',
+          summaryStandard: 'summary',
           eventTitle: 'Linked',
-          eventSummaryShort: 'summary',
+          summaryShort: 'summary',
           embedding: same,
         },
         sameEventId,
@@ -216,9 +237,9 @@ test(
       const [newEventArticle] = await repository.claim(1, 300000);
       const newEventCompletion = await repository.complete(newEventArticle, {
         extractedText: 'new event text',
-        llmSummary: 'New occurrence happened. More supporting detail.',
+        summaryStandard: 'New occurrence happened. More supporting detail.',
         eventTitle: 'New event title',
-        eventSummaryShort: 'New occurrence happened.',
+        summaryShort: 'New occurrence happened.',
         embedding: same,
       });
       assert.equal(newEventCompletion.saved, true);

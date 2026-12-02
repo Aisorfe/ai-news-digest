@@ -3,6 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { ConfigService, ConfigModule } = require('@nestjs/config');
 const { Module } = require('@nestjs/common');
+const { LlmClient } = require('../dist/llm/llm-client');
 const { NestFactory } = require('@nestjs/core');
 const {
   ArticleEventSummarizer,
@@ -21,25 +22,36 @@ const config = (extra = {}) =>
     ...extra,
   });
 
-test('article summarizer requests bounded plain text with reasoning disabled', async () => {
+test('article summarizer requests bounded JSON with short and standard summaries with reasoning disabled', async () => {
   let request;
-  const summarizer = new ArticleEventSummarizer(config(), {
-    async complete(value) {
-      request = value;
-      return {
-        content: '  Officials announced a concrete development.  ',
-        finishReason: 'stop',
-      };
-    },
-  });
+  const summarizer = new ArticleEventSummarizer(
+    config(),
+    Object.assign(new LlmClient(), {
+      async complete(value) {
+        request = value;
+        return {
+          content: JSON.stringify({
+            short: '  Officials announce development.  ',
+            standard:
+              '  Officials announced a concrete development. It starts next month.  ',
+          }),
+          finishReason: 'stop',
+        };
+      },
+    }),
+  );
   const summary = await summarizer.summarize({
     title: 'Article title',
     publishedAt: new Date('2026-12-01T10:20:30Z'),
     body: 'x'.repeat(1500),
   });
-  assert.equal(summary, 'Officials announced a concrete development.');
+  assert.deepEqual(summary, {
+    short: 'Officials announce development.',
+    standard:
+      'Officials announced a concrete development. It starts next month.',
+  });
   assert.equal(request.reasoningEffort, 'none');
-  assert.equal(request.responseFormat, undefined);
+  assert.equal(request.responseFormat, 'json_object');
   assert.deepEqual(request.messages[0], {
     role: 'system',
     content: ARTICLE_SUMMARY_SYSTEM_PROMPT,
@@ -52,19 +64,25 @@ test('article summarizer requests bounded plain text with reasoning disabled', a
 
 test('missing publication timestamp is sent as null', async () => {
   let source;
-  const summarizer = new ArticleEventSummarizer(config(), {
-    async complete(request) {
-      source = JSON.parse(request.messages[1].content);
-      return { content: 'Summary.', finishReason: 'stop' };
-    },
-  });
-  assert.equal(
+  const summarizer = new ArticleEventSummarizer(
+    config(),
+    Object.assign(new LlmClient(), {
+      async complete(request) {
+        source = JSON.parse(request.messages[1].content);
+        return {
+          content: '{"short":"Summary.","standard":"Standard summary."}',
+          finishReason: 'stop',
+        };
+      },
+    }),
+  );
+  assert.deepEqual(
     await summarizer.summarize({
       title: 'Title',
       publishedAt: null,
       body: 'Body',
     }),
-    'Summary.',
+    { short: 'Summary.', standard: 'Standard summary.' },
   );
   assert.equal(source.publicationTimestamp, null);
 });

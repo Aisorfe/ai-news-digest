@@ -8,7 +8,10 @@ import { ArticleEventMatcher } from './article-event.matcher';
 import { ArticleSummaryEmbedder } from './article-summary.embedder';
 import { EventSimilarityRepository } from './event-similarity.repository';
 import { ArticleProcessingRepository } from './article-processing.repository';
-import type { ClaimedArticle } from './article-processing.types';
+import type {
+  ArticleSummaries,
+  ClaimedArticle,
+} from './article-processing.types';
 import { rssWorkerSettings } from './rss-worker.config';
 
 const MAX_ERROR_LENGTH = 2000;
@@ -102,7 +105,7 @@ export class ArticleProcessingService implements BeforeApplicationShutdown {
       url: article.canonicalUrl,
     });
     let extractedText: string | undefined;
-    let llmSummary: string | undefined;
+    let summaries: ArticleSummaries | undefined;
     try {
       const result = await this.resolver.fetchArticle(article.canonicalUrl, {
         browser: false,
@@ -110,7 +113,7 @@ export class ArticleProcessingService implements BeforeApplicationShutdown {
       if (this.abort.signal.aborted) return;
       if (result.articleTextPresent === true && result.text?.trim()) {
         extractedText = result.text;
-        const eventSummary = await this.eventSummarizer.summarize({
+        const { short, standard } = await this.eventSummarizer.summarize({
           title: article.title,
           publishedAt: article.publishedAt,
           body: result.text,
@@ -119,10 +122,11 @@ export class ArticleProcessingService implements BeforeApplicationShutdown {
           event: 'article_event_summary',
           articleId: article.id,
           title: article.title,
-          summary: eventSummary,
+          summary: standard,
+          summaryShort: short,
         });
-        llmSummary = eventSummary;
-        const embedding = await this.summaryEmbedder.embed(eventSummary);
+        summaries = { summaryStandard: standard, summaryShort: short };
+        const embedding = await this.summaryEmbedder.embed(standard);
         this.logger.debug({
           event: 'article_summary_embedding',
           articleId: article.id,
@@ -141,15 +145,14 @@ export class ArticleProcessingService implements BeforeApplicationShutdown {
             matches,
           });
           const matchedEventId = matches.length
-            ? await this.eventMatcher.match(eventSummary, matches)
+            ? await this.eventMatcher.match(standard, matches)
             : null;
           completion = await this.repository.complete(
             article,
             {
               extractedText: result.text,
-              llmSummary: eventSummary,
+              ...summaries,
               eventTitle: article.title,
-              eventSummaryShort: firstSentence(eventSummary),
               embedding,
             },
             matchedEventId,
@@ -186,7 +189,7 @@ export class ArticleProcessingService implements BeforeApplicationShutdown {
         'failed',
         truncate(errorMessage(error)),
         extractedText,
-        llmSummary,
+        summaries,
       );
       this.logger.warn({
         event: 'article_processed',
@@ -242,12 +245,4 @@ function errorMessage(error: unknown) {
 
 function truncate(value: string) {
   return value.slice(0, MAX_ERROR_LENGTH);
-}
-
-function firstSentence(value: string) {
-  const [sentence] = Array.from(
-    new Intl.Segmenter('en', { granularity: 'sentence' }).segment(value),
-    ({ segment }) => segment.trim(),
-  );
-  return sentence || value.trim();
 }

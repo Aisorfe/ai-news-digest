@@ -35,7 +35,7 @@ test('event matcher sends article summary and candidate standard summaries', asy
     content: ARTICLE_EVENT_MATCHER_SYSTEM_PROMPT,
   });
   assert.deepEqual(JSON.parse(request.messages[1].content), {
-    article: { llm_summary: 'The measure was approved.' },
+    article: { summary_standard: 'The measure was approved.' },
     events: [
       {
         id: 'event-1',

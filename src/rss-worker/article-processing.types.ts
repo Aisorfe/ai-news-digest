@@ -6,11 +6,14 @@ export interface ClaimedArticle extends Record<string, unknown> {
   leaseToken: string;
 }
 
-export interface ArticleProcessingResult {
+export interface ArticleSummaries {
+  summaryStandard: string;
+  summaryShort: string;
+}
+
+export interface ArticleProcessingResult extends ArticleSummaries {
   extractedText: string;
-  llmSummary: string;
   eventTitle: string;
-  eventSummaryShort: string;
   embedding: number[];
 }
 

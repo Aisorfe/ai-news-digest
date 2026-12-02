@@ -31,7 +31,7 @@ export class ArticleEventMatcher {
         {
           role: 'user',
           content: JSON.stringify({
-            article: { llm_summary: articleSummary },
+            article: { summary_standard: articleSummary },
             events: candidates.map((event) => ({
               id: event.id,
               standard_summary: event.summaryStandard,

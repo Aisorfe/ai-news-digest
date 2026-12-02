@@ -14,7 +14,13 @@ import {
 
 type EventArticle = Pick<
   typeof articles.$inferSelect,
-  'id' | 'canonicalUrl' | 'title' | 'publisher' | 'publishedAt' | 'llmSummary'
+  | 'id'
+  | 'canonicalUrl'
+  | 'title'
+  | 'publisher'
+  | 'publishedAt'
+  | 'summaryStandard'
+  | 'summaryShort'
 >;
 type EventWithArticles = Omit<typeof events.$inferSelect, 'embedding'> & {
   articles: EventArticle[];
@@ -101,9 +107,12 @@ export class EventsRepository {
         .sort((a, b) => b.latestPublication - a.latestPublication)
         .map(({ event }) => event);
     }
-    return entries.map(({ summaryShort, summaryStandard, ...event }) => ({
+    return entries.map((event) => ({
       ...event,
-      summary: user.summaryLength === 'short' ? summaryShort : summaryStandard,
+      summary:
+        user.summaryLength === 'short'
+          ? event.summaryShort
+          : event.summaryStandard,
     }));
   }
 
@@ -133,7 +142,8 @@ export class EventsRepository {
           title: articles.title,
           publisher: articles.publisher,
           publishedAt: articles.publishedAt,
-          llmSummary: articles.llmSummary,
+          summaryStandard: articles.summaryStandard,
+          summaryShort: articles.summaryShort,
         },
       })
       .from(events)

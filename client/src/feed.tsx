@@ -39,7 +39,8 @@ type Article = {
 type FeedEvent = {
   id: string;
   title: string;
-  summary: string | null;
+  summaryShort: string | null;
+  summaryStandard: string | null;
   lastMaterialUpdateAt: string;
   topics: string[];
   articles: Article[];
@@ -62,6 +63,8 @@ function isHotEvent(event: FeedEvent) {
 }
 
 function EventCard({ event, isNew }: { event: FeedEvent; isNew: boolean }) {
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const detailsId = `event-details-${event.id}`;
   const publication = event.articles.reduce<number | undefined>(
     (latest, article) => {
       if (!article.publishedAt) return latest;
@@ -96,8 +99,27 @@ function EventCard({ event, isNew }: { event: FeedEvent; isNew: boolean }) {
           </time>
         </div>
         <Typography.Title className="event-title" level={2}>
-          {event.summary?.trim() || event.title}
+          {event.summaryShort?.trim() || event.title}
         </Typography.Title>
+        {event.summaryStandard?.trim() && (
+          <>
+            <Button
+              type="link"
+              size="small"
+              className="event-details-toggle"
+              aria-expanded={detailsOpen}
+              aria-controls={detailsId}
+              onClick={() => setDetailsOpen((open) => !open)}
+            >
+              {detailsOpen ? 'Скрыть детали' : 'Показать детали'}
+            </Button>
+            <div id={detailsId} hidden={!detailsOpen}>
+              <Typography.Paragraph className="event-summary">
+                {event.summaryStandard}
+              </Typography.Paragraph>
+            </div>
+          </>
+        )}
         {event.articles.length > 0 && (
           <Collapse
             className="event-sources"
@@ -170,10 +192,14 @@ export function Feed() {
   const [revision, setRevision] = useState(0);
   const [events, setEvents] = useState<FeedEvent[]>([]);
   const [newEventIds, setNewEventIds] = useState<Set<string>>(new Set());
-  const seenFeed = useRef<
-    { topicId: string | undefined; ids: Set<string> } | undefined
-  >(undefined);
-  const [allEvents, setAllEvents] = useState<FeedEvent[]>([]);
+  const loadedFeed = useRef<{ topicId: string | undefined } | undefined>(
+    undefined,
+  );
+  const knownEventIds = useRef(new Set<string>());
+  const pendingNewEvents = useRef(new Map<string | undefined, Set<string>>());
+  const [allEvents, setAllEvents] = useState<FeedEvent[]>();
+  const hasFeedBaseline = useRef(false);
+  const [unreadTopics, setUnreadTopics] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
 
@@ -190,6 +216,9 @@ export function Feed() {
     return () => controller.abort();
   }, [revision]);
 
+  const selectedTopic = topics.find(({ id }) => id === topicId);
+  const selectedTopicName = selectedTopic?.text;
+
   useEffect(() => {
     const controller = new AbortController();
     const params = new URLSearchParams();
@@ -199,8 +228,8 @@ export function Feed() {
       ? (`/users/me/feed?${params}` as const)
       : '/users/me/feed';
 
-    if (seenFeed.current?.topicId !== topicId) {
-      seenFeed.current = undefined;
+    if (loadedFeed.current?.topicId !== topicId) {
+      loadedFeed.current = undefined;
       setNewEventIds(new Set());
     }
 
@@ -208,7 +237,7 @@ export function Feed() {
     async function load() {
       if (inFlight) return;
       inFlight = true;
-      const previous = seenFeed.current;
+      const previous = loadedFeed.current;
       if (!previous) setLoading(true);
       try {
         const [feed, all] = await Promise.all([
@@ -220,18 +249,34 @@ export function Feed() {
               ),
         ]);
         if (!controller.signal.aborted) {
-          const ids = previous?.ids ?? new Set<string>();
-          const additions = previous
-            ? feed.filter(({ id }) => !ids.has(id))
-            : [];
-          for (const { id } of feed) ids.add(id);
-          seenFeed.current = { topicId, ids };
-          if (additions.length) {
-            setNewEventIds(
-              (current) =>
-                new Set([...current, ...additions.map(({ id }) => id)]),
-            );
+          const globalFeed = topicId === undefined ? feed : all;
+          for (const event of [...(globalFeed ?? []), ...feed]) {
+            if (knownEventIds.current.has(event.id)) continue;
+            knownEventIds.current.add(event.id);
+            if (!hasFeedBaseline.current) continue;
+            for (const name of [undefined, ...event.topics]) {
+              const pending =
+                pendingNewEvents.current.get(name) ?? new Set<string>();
+              pending.add(event.id);
+              pendingNewEvents.current.set(name, pending);
+            }
           }
+          const pending = pendingNewEvents.current.get(selectedTopicName);
+          const additions = feed
+            .filter(({ id }) => pending?.delete(id))
+            .map(({ id }) => id);
+
+          if (globalFeed) hasFeedBaseline.current = true;
+          setUnreadTopics(
+            new Set(
+              [...pendingNewEvents.current].flatMap(([name, ids]) =>
+                name !== undefined && ids.size > 0 ? [name] : [],
+              ),
+            ),
+          );
+          loadedFeed.current = { topicId };
+          if (additions.length)
+            setNewEventIds((current) => new Set([...current, ...additions]));
           setEvents(feed);
           if (topicId === undefined) setAllEvents(feed);
           else if (all) setAllEvents(all);
@@ -262,14 +307,13 @@ export function Feed() {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', refreshVisible);
     };
-  }, [sort, topicId, revision]);
+  }, [sort, topicId, selectedTopicName, revision]);
 
   const topicCounts = new Map<string, number>();
-  for (const event of allEvents)
+  for (const event of allEvents ?? [])
     for (const name of event.topics)
       topicCounts.set(name, (topicCounts.get(name) ?? 0) + 1);
   const refresh = () => setRevision((value) => value + 1);
-  const selectedTopic = topics.find(({ id }) => id === topicId);
   const sortedTopics = topics.toSorted(
     (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt),
   );
@@ -308,7 +352,7 @@ export function Feed() {
                 icon: <AppstoreOutlined />,
                 label: (
                   <span className="topic-menu-item">
-                    Все события <span>{allEvents.length}</span>
+                    Все события <span>{allEvents?.length ?? 0}</span>
                   </span>
                 ),
               },
@@ -320,7 +364,17 @@ export function Feed() {
                     <span className="topic-name" title={text}>
                       {text}
                     </span>
-                    <span>{topicCounts.get(text) ?? 0}</span>
+                    <span className="topic-status">
+                      {unreadTopics.has(text) && (
+                        <span
+                          className="topic-unread-dot"
+                          role="img"
+                          aria-label="Есть новые события"
+                          title="Есть новые события"
+                        />
+                      )}
+                      <span>{topicCounts.get(text) ?? 0}</span>
+                    </span>
                   </span>
                 ),
               })),
@@ -344,7 +398,7 @@ export function Feed() {
         <div className="feed-inner">
           <header className="feed-header">
             <Typography.Title className="feed-title">
-              Моя лента
+              {selectedTopic?.text ?? 'Все события'}
             </Typography.Title>
             <div className="feed-user">
               <Avatar size={32}>A</Avatar>

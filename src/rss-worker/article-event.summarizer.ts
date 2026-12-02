@@ -1,6 +1,7 @@
 import { Injectable, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { LlmClient } from '../llm/llm-client';
+import { LlmClientError } from '../llm/llm.errors';
 import { RouterAiLlmClient } from '../llm/routerai-llm.client';
 import { articleEventSettings } from './article-event.config';
 import { ARTICLE_SUMMARY_SYSTEM_PROMPT } from './article-event.prompt';
@@ -21,8 +22,10 @@ export class ArticleEventSummarizer {
     this.client = client ?? new RouterAiLlmClient(config);
   }
 
-  async summarize(input: ArticleEventInput): Promise<string> {
-    const completion = await this.client.complete({
+  async summarize(
+    input: ArticleEventInput,
+  ): Promise<{ short: string; standard: string }> {
+    const result = await this.client.completeJson({
       reasoningEffort: 'none',
       messages: [
         { role: 'system', content: ARTICLE_SUMMARY_SYSTEM_PROMPT },
@@ -39,6 +42,21 @@ export class ArticleEventSummarizer {
         },
       ],
     });
-    return completion.content.trim();
+    if (
+      result === null ||
+      typeof result !== 'object' ||
+      !('short' in result) ||
+      typeof result.short !== 'string' ||
+      !result.short.trim() ||
+      !('standard' in result) ||
+      typeof result.standard !== 'string' ||
+      !result.standard.trim()
+    ) {
+      throw new LlmClientError(
+        'invalid_response',
+        'Article summarizer must return non-empty short and standard summaries',
+      );
+    }
+    return { short: result.short.trim(), standard: result.standard.trim() };
   }
 }
