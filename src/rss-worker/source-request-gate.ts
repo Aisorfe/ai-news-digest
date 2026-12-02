@@ -1,6 +1,7 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { setTimeout as delay } from 'node:timers/promises';
+import type { ResolutionPhase } from './google-news-batch-resolver';
 import { rssWorkerSettings } from './rss-worker.config';
 
 export class SourceRateLimitError extends Error {
@@ -29,6 +30,7 @@ export function retryAfterDeadline(
 
 @Injectable()
 export class SourceRequestGate {
+  private readonly logger = new Logger(SourceRequestGate.name);
   private readonly settings;
   private readonly paused = new Map<string, number>();
   private readonly nextRequest = new Map<string, number>();
@@ -57,6 +59,10 @@ export class SourceRequestGate {
     url: string,
     init: RequestInit = {},
     timeoutMs = this.settings.RSS_TIMEOUT_MS,
+    context?: { queryId: string } & (
+      | { kind: 'rss_search' }
+      | { kind: 'resolve_original'; phase: ResolutionPhase }
+    ),
   ): Promise<Response> {
     const previous = this.tails.get(source) ?? Promise.resolve();
     const request = previous.then(async () => {
@@ -77,11 +83,40 @@ export class SourceRequestGate {
       );
       const signals = [this.abort.signal, AbortSignal.timeout(timeoutMs)];
       if (init.signal) signals.push(init.signal);
+      const startedAt = Date.now();
       const response = await fetch(url, {
         ...init,
         redirect: 'manual',
         signal: AbortSignal.any(signals),
+      }).catch((error: unknown) => {
+        if (context) {
+          this.logger.warn({
+            event: 'rss_source_http',
+            source,
+            ...context,
+            outcome: 'failure',
+            durationMs: Date.now() - startedAt,
+          });
+        }
+        throw error;
       });
+      if (context) {
+        const log = {
+          event: 'rss_source_http',
+          source,
+          ...context,
+          status: response.status,
+          durationMs: Date.now() - startedAt,
+        };
+        if (response.status === 429) {
+          this.logger.warn({
+            ...log,
+            retryAfter: response.headers.get('retry-after'),
+          });
+        } else {
+          this.logger.debug(log);
+        }
+      }
       if (response.status === 429) {
         const now = Date.now();
         const until = Math.max(

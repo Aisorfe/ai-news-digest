@@ -17,8 +17,11 @@ const {
   GoogleNewsRssAdapter,
 } = require('../dist/rss-worker/google-news-rss.adapter');
 const {
-  GoogleNewsLinksService,
-} = require('../dist/article-resolver/google-news-links.service');
+  GoogleNewsBatchResolver,
+} = require('../dist/rss-worker/google-news-batch-resolver');
+const {
+  GoogleNewsLinkCacheRepository,
+} = require('../dist/rss-worker/google-news-link-cache.repository');
 const { RssWorkerService } = require('../dist/rss-worker/rss-worker.service');
 Logger.overrideLogger(false);
 const denied = (error) =>
@@ -48,6 +51,8 @@ test(
       baseUrl;
     const calls = new Map();
     let articleRequests = 0;
+    const googleUrl =
+      'https://news.google.com/rss/articles/CBMiABCDEFGHIJKLMNOP1234567890';
     const server = createServer((req, res) => {
       const url = new URL(req.url, 'http://localhost');
       if (url.pathname !== '/rss') {
@@ -70,7 +75,9 @@ test(
       const links =
         query === 'two-articles'
           ? [`${baseUrl}/article/a`, `${baseUrl}/article/b`]
-          : [`${baseUrl}/article/a?id=7&utm_source=${query}#section`];
+          : query.startsWith('cache-')
+            ? [googleUrl]
+            : [`${baseUrl}/article/a?id=7&utm_source=${query}#section`];
       res
         .writeHead(200, { 'Content-Type': 'application/rss+xml' })
         .end(xml(links));
@@ -134,6 +141,7 @@ test(
       for (const migrationName of [
         '0001_fearless_lockjaw.sql',
         '0002_purple_thena.sql',
+        '0003_swift_thing.sql',
       ]) {
         await pool.query(
           readFileSync(
@@ -149,12 +157,13 @@ test(
         RSS_RETRY_BASE_MS: 50,
         RSS_RETRY_MAX_MS: 3000,
       });
-      const newWorker = () => {
+      const newWorker = (resolver = new GoogleNewsBatchResolver()) => {
         const gate = new SourceRequestGate(settings);
         const adapter = new GoogleNewsRssAdapter(
           settings,
           gate,
-          new GoogleNewsLinksService(),
+          resolver,
+          new GoogleNewsLinkCacheRepository({ db: drizzle(pool) }),
         );
         const worker = new RssWorkerService(
           settings,
@@ -167,7 +176,7 @@ test(
       };
       const reset = async () => {
         await pool.query(
-          'TRUNCATE users,topics,search_queries,articles CASCADE',
+          'TRUNCATE users,topics,search_queries,articles,google_news_link_cache CASCADE',
         );
         calls.clear();
         articleRequests = 0;
@@ -267,6 +276,40 @@ test(
           );
           assert.equal(articleRequests, 0);
           await worker.beforeApplicationShutdown();
+        },
+      );
+
+      await t.test(
+        'link cache survives restart and refreshes after expiry',
+        async () => {
+          await reset();
+          let resolutions = 0;
+          const resolver = {
+            async prepare(url) {
+              assert.equal(url, googleUrl);
+              resolutions++;
+              return { canonicalUrl: `${baseUrl}/article/a` };
+            },
+          };
+          await activeQuery('cache-first');
+          const first = newWorker(resolver);
+          await first.runOnce();
+          assert.equal(resolutions, 1);
+          await first.beforeApplicationShutdown();
+
+          await activeQuery('cache-second');
+          const restarted = newWorker(resolver);
+          await restarted.runOnce();
+          assert.equal(resolutions, 1);
+          assert.deepEqual(await counts(), { articles: 1, links: 2 });
+          await pool.query(
+            "UPDATE google_news_link_cache SET expires_at = now() - interval '1 second'",
+          );
+          await activeQuery('cache-third');
+          await restarted.runOnce();
+          assert.equal(resolutions, 2);
+          assert.deepEqual(await counts(), { articles: 1, links: 3 });
+          await restarted.beforeApplicationShutdown();
         },
       );
 

@@ -200,6 +200,16 @@ export const articles = pgTable(
   ],
 );
 
+export const googleNewsLinkCache = pgTable(
+  'google_news_link_cache',
+  {
+    googleUrl: text('google_url').primaryKey(),
+    canonicalUrl: text('canonical_url').notNull(),
+    expiresAt: timestamptz('expires_at').notNull(),
+  },
+  (t) => [index('google_news_link_cache_expires_at_idx').on(t.expiresAt)],
+);
+
 export const queryArticles = pgTable(
   'query_articles',
   {

@@ -50,3 +50,7 @@ pnpm typecheck
 pnpm format:check
 pnpm build
 ```
+
+## Правила 
+
+- Не трогай файл `README.md`.

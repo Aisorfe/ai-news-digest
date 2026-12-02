@@ -22,6 +22,13 @@
       "when": 1796148994901,
       "tag": "0002_purple_thena",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796204201876,
+      "tag": "0003_swift_thing",
+      "breakpoints": true
     }
   ]
 }

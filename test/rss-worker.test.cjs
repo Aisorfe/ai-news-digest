@@ -17,8 +17,8 @@ const {
   RssPollError,
 } = require('../dist/rss-worker/google-news-rss.adapter');
 const {
-  GoogleNewsLinksService,
-} = require('../dist/article-resolver/google-news-links.service');
+  GoogleNewsBatchResolver,
+} = require('../dist/rss-worker/google-news-batch-resolver');
 const { canonicalPublisherUrl } = require('../dist/rss-worker/canonical-url');
 const { RssWorkerService } = require('../dist/rss-worker/rss-worker.service');
 Logger.overrideLogger(false);
@@ -30,6 +30,14 @@ const config = (extra) =>
     RSS_RETRY_MAX_MS: 10000,
     ...extra,
   });
+const linkCache = () => {
+  const entries = new Map();
+  return {
+    find: async (url) => entries.get(url),
+    save: async (url, canonicalUrl) => entries.set(url, canonicalUrl),
+    deleteExpired: async () => {},
+  };
+};
 const query = (extra) => ({
   id: 'query-1',
   source: 'google_news_rss',
@@ -96,18 +104,16 @@ test('RSS adapter builds locale/query, deduplicates originals and never fetches 
   const settings = config();
   const gate = new SourceRequestGate(settings);
   t.after(() => gate.stop());
-  const links = {
-    async resolveMany() {
-      return [
-        {
-          error: Object.assign(new Error('Missing signature'), {
-            code: 'NO_SIGNATURE',
-          }),
-        },
-      ];
+  const adapter = new GoogleNewsRssAdapter(
+    settings,
+    gate,
+    {
+      async prepare() {
+        return undefined;
+      },
     },
-  };
-  const adapter = new GoogleNewsRssAdapter(settings, gate, links);
+    linkCache(),
+  );
   const requests = [];
   t.mock.method(globalThis, 'fetch', async (url) => {
     requests.push(url);
@@ -141,12 +147,17 @@ test('RSS adapter drops stale items and items without a valid pubDate before res
   const gate = new SourceRequestGate(settings);
   t.after(() => gate.stop());
   let resolutionCalls = 0;
-  const adapter = new GoogleNewsRssAdapter(settings, gate, {
-    async resolveMany() {
-      resolutionCalls++;
-      return [];
+  const adapter = new GoogleNewsRssAdapter(
+    settings,
+    gate,
+    {
+      async prepare() {
+        resolutionCalls++;
+        return undefined;
+      },
     },
-  });
+    linkCache(),
+  );
   const fresh = new Date(Date.now() - 23 * 60 * 60 * 1000).toUTCString();
   const stale = new Date(Date.now() - 25 * 60 * 60 * 1000).toUTCString();
   t.mock.method(
@@ -195,7 +206,8 @@ test('Google resolution redirects share RSS throttle and stop at publisher URL w
   const adapter = new GoogleNewsRssAdapter(
     settings,
     gate,
-    new GoogleNewsLinksService(),
+    new GoogleNewsBatchResolver(),
+    linkCache(),
   );
   const requests = [];
   t.mock.method(globalThis, 'fetch', async (url, options) => {
@@ -222,16 +234,113 @@ test('Google resolution redirects share RSS throttle and stop at publisher URL w
   );
   assert.ok(requests[1].time - requests[0].time >= 4);
   assert.ok(requests[2].time - requests[1].time >= 4);
+  const repeated = await adapter.poll(
+    query({ id: 'query-2', queryText: 'Another search query' }),
+  );
+  assert.equal(repeated.articles.length, 1);
+  assert.equal(
+    repeated.articles[0].canonicalUrl,
+    result.articles[0].canonicalUrl,
+  );
+  assert.equal(requests.length, 4);
+  assert.equal(new URL(requests[3].url).pathname, '/rss/search');
 });
+
+for (const limitSecondBatch of [false, true]) {
+  const name = limitSecondBatch
+    ? 'a batch RPC 429 preserves links resolved by the previous batch'
+    : 'batch RPC deduplicates links, groups by ten and matches partial replies by tag';
+  test(name, async (t) => {
+    const settings = config({ RSS_SOURCE_MIN_INTERVAL_MS: 1 });
+    const gate = new SourceRequestGate(settings);
+    t.after(() => gate.stop());
+    const warnLog = t.mock.method(gate.logger, 'warn', () => {});
+    const cache = linkCache();
+    const adapter = new GoogleNewsRssAdapter(
+      settings,
+      gate,
+      new GoogleNewsBatchResolver(),
+      cache,
+    );
+    const urls = Array.from({ length: 12 }, (_, index) => googleUrl + index);
+    const pageIds = [];
+    const batchSizes = [];
+    const publisher = (id) => 'https://publisher.example/' + id;
+    t.mock.method(globalThis, 'fetch', async (input, init) => {
+      const url = new URL(input);
+      if (url.pathname === '/rss/search')
+        return new Response(feed([...urls, urls[0]]));
+
+      if (init.method !== 'POST') {
+        const id = url.pathname.split('/').at(-1);
+        pageIds.push(id);
+        return new Response(
+          `<div data-n-a-id="${id}" data-n-a-ts="123" data-n-a-sg="sig-${id}"></div>`,
+        );
+      }
+
+      assert.match(url.pathname, /\/batchexecute$/);
+      const [operations] = JSON.parse(init.body.get('f.req'));
+      batchSizes.push(operations.length);
+      if (limitSecondBatch && batchSizes.length === 2)
+        return new Response('', {
+          status: 429,
+          headers: { 'Retry-After': '5' },
+        });
+      const rows = operations
+        .map(([rpcId, payload, , tag]) => {
+          const [type, , id, timestamp, signature] = JSON.parse(payload);
+          assert.equal(type, 'garturlreq');
+          assert.equal(timestamp, 123);
+          assert.equal(signature, 'sig-' + id);
+          return [
+            'wrb.fr',
+            rpcId,
+            JSON.stringify(['garturlres', publisher(id)]),
+            null,
+            tag,
+          ];
+        })
+        .reverse();
+      if (batchSizes.length === 1) rows[0][2] = null;
+      return new Response(")]}'\n\n" + JSON.stringify(rows));
+    });
+
+    if (limitSecondBatch) {
+      await assert.rejects(adapter.poll(query()), SourceRateLimitError);
+      assert.equal(warnLog.mock.calls[0].arguments[0].phase, 'batch_rpc');
+      assert.equal(await cache.find(urls[0]), publisher(pageIds[0]));
+      assert.equal(await cache.find(urls[10]), undefined);
+    } else {
+      const result = await adapter.poll(query());
+      assert.equal(result.unresolved, 1);
+      assert.deepEqual(
+        result.articles.map((article) => article.canonicalUrl),
+        pageIds.filter((_, index) => index !== 9).map(publisher),
+      );
+      for (const [index, url] of urls.entries())
+        assert.equal(
+          await cache.find(url),
+          index === 9 ? undefined : publisher(pageIds[index]),
+        );
+    }
+
+    assert.equal(pageIds.length, 12);
+    assert.deepEqual(batchSizes, [10, 2]);
+  });
+}
 
 test('429 during Google link resolution pauses the whole source and honors Retry-After', async (t) => {
   const settings = config();
   const gate = new SourceRequestGate(settings);
   t.after(() => gate.stop());
+  const debugLog = t.mock.method(gate.logger, 'debug', () => {});
+  const warnLog = t.mock.method(gate.logger, 'warn', () => {});
   const adapter = new GoogleNewsRssAdapter(
     settings,
     gate,
-    new GoogleNewsLinksService(),
+    new GoogleNewsBatchResolver(),
+    linkCache(),
   );
   let requests = 0;
   t.mock.method(globalThis, 'fetch', async () =>
@@ -251,6 +360,14 @@ test('429 during Google link resolution pauses the whole source and honors Retry
     SourceRateLimitError,
   );
   assert.equal(requests, 2);
+  assert.equal(debugLog.mock.callCount(), 1);
+  assert.equal(debugLog.mock.calls[0].arguments[0].kind, 'rss_search');
+  assert.equal(warnLog.mock.callCount(), 1);
+  const [limited] = warnLog.mock.calls[0].arguments;
+  assert.equal(limited.kind, 'resolve_original');
+  assert.equal(limited.phase, 'article_page');
+  assert.equal(limited.status, 429);
+  assert.equal(limited.retryAfter, '5');
   const now = Date.parse('2026-01-01T00:00:00Z');
   assert.equal(
     retryAfterDeadline('Thu, 01 Jan 2026 00:01:00 GMT', now),
@@ -265,7 +382,8 @@ test('non-429 HTTP errors and malformed RSS are poll failures', async (t) => {
   const adapter = new GoogleNewsRssAdapter(
     settings,
     gate,
-    new GoogleNewsLinksService(),
+    new GoogleNewsBatchResolver(),
+    linkCache(),
   );
   let status = 503;
   t.mock.method(

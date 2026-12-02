@@ -1,6 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { GoogleNewsLinksService } from '../article-resolver/google-news-links.service';
+import {
+  GoogleNewsBatchResolver,
+  GoogleNewsResponseError,
+  type ResolutionPhase,
+} from './google-news-batch-resolver';
 import {
   buildGoogleNewsFeedUrl,
   googleNewsLocale,
@@ -9,9 +13,12 @@ import {
 import { readHttpBody } from '../article-resolver/http-body';
 import { httpUrl } from '../article-resolver/article-resolver.types';
 import { canonicalPublisherUrl } from './canonical-url';
+import { GoogleNewsLinkCacheRepository } from './google-news-link-cache.repository';
 import { rssWorkerSettings } from './rss-worker.config';
 import { SourceRateLimitError, SourceRequestGate } from './source-request-gate';
 import type { DueSearchQuery, RssPollResult } from './rss-worker.types';
+
+const linkBatchSize = 10;
 
 export class RssPollError extends Error {
   constructor(
@@ -19,8 +26,9 @@ export class RssPollError extends Error {
     readonly status?: number,
     readonly returned = 0,
     readonly unresolved = 0,
+    options?: ErrorOptions,
   ) {
-    super(message);
+    super(message, options);
   }
 }
 
@@ -32,7 +40,8 @@ export class GoogleNewsRssAdapter {
   constructor(
     config: ConfigService,
     private readonly gate: SourceRequestGate,
-    private readonly links: GoogleNewsLinksService,
+    private readonly links: GoogleNewsBatchResolver,
+    private readonly linkCache: GoogleNewsLinkCacheRepository,
   ) {
     this.settings = rssWorkerSettings(config);
     this.source = this.settings.SEARCH_SOURCE;
@@ -48,7 +57,8 @@ export class GoogleNewsRssAdapter {
   private async sourceFetch(
     input: string,
     init: RequestInit,
-    resolution: boolean,
+    phase: ResolutionPhase | undefined,
+    queryId: string,
   ): Promise<Response> {
     let url = new URL(httpUrl(input));
     let request = { ...init };
@@ -59,9 +69,12 @@ export class GoogleNewsRssAdapter {
         this.source,
         url.href,
         request,
-        resolution
+        phase
           ? this.settings.GOOGLE_NEWS_TIMEOUT_MS
           : this.settings.RSS_TIMEOUT_MS,
+        phase
+          ? { queryId, kind: 'resolve_original', phase }
+          : { queryId, kind: 'rss_search' },
       );
       if (![301, 302, 303, 307, 308].includes(response.status)) return response;
       const location = response.headers.get('location');
@@ -73,9 +86,9 @@ export class GoogleNewsRssAdapter {
         );
       const next = new URL(httpUrl(new URL(location, url).href));
       if (!this.isSource(next)) {
-        if (!resolution)
+        if (phase !== 'article_page')
           throw new RssPollError(
-            'RSS feed redirected outside the source',
+            'Google News request redirected outside the source',
             response.status,
           );
         const publisher = canonicalPublisherUrl(next.href);
@@ -97,6 +110,7 @@ export class GoogleNewsRssAdapter {
   }
 
   async poll(query: DueSearchQuery): Promise<RssPollResult> {
+    await this.linkCache.deleteExpired();
     const locale = googleNewsLocale(query.sourceParams);
     const standard = new URL(buildGoogleNewsFeedUrl(query.queryText, locale));
     const feedUrl = new URL(this.settings.GOOGLE_NEWS_RSS_URL);
@@ -111,7 +125,8 @@ export class GoogleNewsRssAdapter {
           'User-Agent': 'AI-News-Digest/0.0.1',
         },
       },
-      false,
+      undefined,
+      query.id,
     );
     if (!response.ok) {
       await response.body?.cancel();
@@ -152,83 +167,131 @@ export class GoogleNewsRssAdapter {
       stalePubDate,
       cutoff: new Date(cutoff).toISOString(),
     });
-    let unresolved = 0;
-    for (const [index, item] of eligibleItems.entries()) {
-      if (index % 10 === 0) {
-        this.logger.log({
-          event: 'rss_links_resolving',
-          queryId: query.id,
-          processed: index,
-          total: eligibleItems.length,
-        });
-      }
-      let original: string | undefined;
+    const canonicalUrls = new Map<string, string>();
+    const cachedUrls = new Set<string>();
+    const pending: string[] = [];
+    const inputs = eligibleItems.map((item) => {
       try {
-        const input = new URL(httpUrl(item.googleUrl));
-        if (input.hostname === 'news.google.com') {
-          const [result] = await this.links.resolveMany([input.href], {
-            ...locale,
-            concurrency: 1,
-            delayMs: 0,
-            timeoutMs: this.settings.GOOGLE_NEWS_TIMEOUT_MS,
-            fetch: (url, init) =>
-              this.sourceFetch(String(url), init ?? {}, true),
-          });
-          if (this.gate.isPaused(this.source))
-            throw new SourceRateLimitError(
-              this.source,
-              this.gate.pausedUntil(this.source),
-            );
-          if (result?.error) {
-            const error = result.error;
-            const code = 'code' in error ? error.code : undefined;
-            if (
-              [
-                'HTTP_ERROR',
-                'NETWORK_ERROR',
-                'TIMEOUT',
-                'ABORTED',
-                'RESPONSE_TOO_LARGE',
-              ].includes(String(code))
-            ) {
-              throw new RssPollError(
-                'Google News link resolution failed',
-                'status' in error ? error.status : undefined,
-                items.length,
-                unresolved + 1,
-              );
-            }
-          } else original = result?.url;
-        } else original = input.href;
-        if (!original) {
-          unresolved++;
-          continue;
-        }
-        const canonicalUrl = canonicalPublisherUrl(original);
-        articles.set(canonicalUrl, {
-          canonicalUrl,
-          title: item.title?.trim() || canonicalUrl,
-          publisher: item.publisher,
-          publishedAt: item.publishedAt,
-        });
-      } catch (error) {
-        if (error instanceof SourceRateLimitError) {
-          error.returned = items.length;
-          error.unresolved = unresolved + 1;
-        }
-        if (
-          error instanceof SourceRateLimitError ||
-          error instanceof RssPollError
-        )
-          throw error;
-        unresolved++;
+        return new URL(httpUrl(item.googleUrl));
+      } catch {
+        return undefined;
       }
+    });
+    const googleUrls = new Set(
+      inputs.flatMap((url) =>
+        url?.hostname === 'news.google.com' ? [url.href] : [],
+      ),
+    );
+    for (const googleUrl of googleUrls) {
+      const cached = await this.linkCache.find(googleUrl);
+      if (cached) {
+        canonicalUrls.set(googleUrl, cached);
+        cachedUrls.add(googleUrl);
+      } else {
+        pending.push(googleUrl);
+      }
+    }
+
+    let batchPosts = 0;
+    let rpcOperations = 0;
+    let rpcResolved = 0;
+    let resolutionFailures = 0;
+    const fetch = (url: string, init: RequestInit, phase: ResolutionPhase) =>
+      this.sourceFetch(url, init, phase, query.id);
+    const resolutionFailed = (error: unknown): never => {
+      if (error instanceof SourceRateLimitError) {
+        error.returned = items.length;
+        error.unresolved = resolutionFailures + 1;
+        throw error;
+      }
+      throw new RssPollError(
+        'Google News link resolution failed',
+        error instanceof GoogleNewsResponseError ||
+          error instanceof RssPollError
+          ? error.status
+          : undefined,
+        items.length,
+        resolutionFailures + 1,
+        { cause: error },
+      );
+    };
+
+    for (let index = 0; index < pending.length; index += linkBatchSize) {
+      this.logger.log({
+        event: 'rss_links_resolving',
+        queryId: query.id,
+        processed: index,
+        total: pending.length,
+      });
+      const operations = new Map<string, unknown[]>();
+      for (const googleUrl of pending.slice(index, index + linkBatchSize)) {
+        const prepared = await this.links
+          .prepare(googleUrl, locale, fetch)
+          .catch(resolutionFailed);
+        if (!prepared) {
+          resolutionFailures++;
+        } else if ('canonicalUrl' in prepared) {
+          await this.linkCache.save(googleUrl, prepared.canonicalUrl);
+          canonicalUrls.set(googleUrl, prepared.canonicalUrl);
+        } else {
+          operations.set(googleUrl, prepared.args);
+        }
+      }
+      if (!operations.size) continue;
+      const resolved = await this.links
+        .resolve(operations, fetch)
+        .catch(resolutionFailed);
+      batchPosts++;
+      rpcOperations += operations.size;
+      rpcResolved += resolved.size;
+      resolutionFailures += operations.size - resolved.size;
+      for (const [googleUrl, canonicalUrl] of resolved) {
+        await this.linkCache.save(googleUrl, canonicalUrl);
+        canonicalUrls.set(googleUrl, canonicalUrl);
+      }
+      this.logger.log({
+        event: 'rss_batch_rpc_resolved',
+        queryId: query.id,
+        operations: operations.size,
+        resolved: resolved.size,
+      });
+    }
+
+    let unresolved = 0;
+    let cacheHits = 0;
+    for (const [index, item] of eligibleItems.entries()) {
+      const input = inputs[index];
+      let canonicalUrl: string | undefined;
+      if (input?.hostname === 'news.google.com') {
+        canonicalUrl = canonicalUrls.get(input.href);
+        if (cachedUrls.has(input.href)) cacheHits++;
+      } else if (input) {
+        try {
+          canonicalUrl = canonicalPublisherUrl(input.href);
+        } catch {
+          // Invalid or unsupported publisher URL.
+        }
+      }
+      if (!canonicalUrl) {
+        unresolved++;
+        continue;
+      }
+      articles.set(canonicalUrl, {
+        canonicalUrl,
+        title: item.title?.trim() || canonicalUrl,
+        publisher: item.publisher,
+        publishedAt: item.publishedAt,
+      });
     }
     this.logger.log({
       event: 'rss_links_resolved',
       queryId: query.id,
       processed: eligibleItems.length,
       originals: articles.size,
+      cacheHits,
+      batchPosts,
+      rpcOperations,
+      rpcResolved,
       unresolved,
       filteredByDate,
     });

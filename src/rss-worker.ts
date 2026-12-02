@@ -4,9 +4,14 @@ import { NestFactory } from '@nestjs/core';
 import { RssWorkerModule } from './rss-worker/rss-worker.module';
 import { RssWorkerService } from './rss-worker/rss-worker.service';
 import { ArticleProcessingService } from './rss-worker/article-processing.service';
+import { RssWorkerLogger } from './rss-worker/rss-worker.logger';
 
 async function bootstrap() {
-  const app = await NestFactory.createApplicationContext(RssWorkerModule);
+  const logger = new RssWorkerLogger();
+  Logger.overrideLogger(logger);
+  const app = await NestFactory.createApplicationContext(RssWorkerModule, {
+    logger,
+  });
   let closing: Promise<void> | undefined;
   const close = () => (closing ??= app.close());
   const shutdown = () => {

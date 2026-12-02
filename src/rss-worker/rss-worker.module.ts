@@ -8,9 +8,10 @@ import { ArticleEventSummarizer } from './article-event.summarizer';
 import { ArticleEventMatcher } from './article-event.matcher';
 import { ArticleSummaryEmbedder } from './article-summary.embedder';
 import { EventSimilarityRepository } from './event-similarity.repository';
-import { GoogleNewsLinksService } from '../article-resolver/google-news-links.service';
+import { GoogleNewsBatchResolver } from './google-news-batch-resolver';
 import { SourceRequestGate } from './source-request-gate';
 import { GoogleNewsRssAdapter } from './google-news-rss.adapter';
+import { GoogleNewsLinkCacheRepository } from './google-news-link-cache.repository';
 import { RssWorkerRepository } from './rss-worker.repository';
 import { RssWorkerService } from './rss-worker.service';
 import { validateRssWorkerEnvironment } from './rss-worker.config';
@@ -25,9 +26,10 @@ import { validateRssWorkerEnvironment } from './rss-worker.config';
     ArticleResolverModule,
   ],
   providers: [
-    GoogleNewsLinksService,
+    GoogleNewsBatchResolver,
     SourceRequestGate,
     GoogleNewsRssAdapter,
+    GoogleNewsLinkCacheRepository,
     RssWorkerRepository,
     RssWorkerService,
     ArticleProcessingRepository,
