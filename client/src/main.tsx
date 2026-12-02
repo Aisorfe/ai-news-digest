@@ -2,7 +2,7 @@ import { ConfigProvider } from 'antd';
 import 'antd/dist/reset.css';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Feed } from './feed';
+import { AuthenticatedApp } from './auth';
 import './feed.css';
 
 const root = document.getElementById('root');
@@ -32,7 +32,7 @@ createRoot(root).render(
         },
       }}
     >
-      <Feed />
+      <AuthenticatedApp />
     </ConfigProvider>
   </StrictMode>,
 );

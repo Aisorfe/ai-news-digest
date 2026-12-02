@@ -10,6 +10,10 @@ async function bootstrap() {
 
   app.enableShutdownHooks();
   await app.listen(config.getOrThrow<number>('PORT'));
+  Logger.log(
+    `AUTH_MODE=${config.getOrThrow<string>('AUTH_MODE')}`,
+    'Bootstrap',
+  );
 }
 
 bootstrap().catch((error: unknown) => {

@@ -306,3 +306,48 @@ body {
     padding: 16px;
   }
 }
+
+.auth-screen {
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  padding: 20px;
+}
+
+.auth-card {
+  width: min(100%, 400px);
+}
+
+.feed-user {
+  min-width: 0;
+}
+
+.feed-user-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+.feed-user-trigger:not(:disabled) {
+  cursor: pointer;
+}
+
+.feed-user-trigger:not(:disabled):hover {
+  background: #e8eefb;
+}
+
+.feed-user-trigger .ant-avatar {
+  flex: none;
+}
+
+.feed-user-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

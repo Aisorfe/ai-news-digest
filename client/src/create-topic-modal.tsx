@@ -1,6 +1,7 @@
 import { Alert, Form, Input, Modal } from 'antd';
 import { useState } from 'react';
-import { apiFetch, type Topic } from './api';
+import type { Topic } from './api';
+import { useSession } from './session';
 
 type TopicInput = { text: string };
 
@@ -13,6 +14,7 @@ export function CreateTopicModal({
   onClose: () => void;
   onCreated: (topic: Topic) => void;
 }) {
+  const { apiFetch } = useSession();
   const [form] = Form.useForm<TopicInput>();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
@@ -31,8 +33,7 @@ export function CreateTopicModal({
       let response = await create();
       if (response.status === 404) {
         const profile = await apiFetch('/users/me', { method: 'POST' });
-        if (!profile.ok)
-          throw new Error('Не удалось создать профиль local-alice.');
+        if (!profile.ok) throw new Error('Не удалось создать профиль.');
         response = await create();
       }
       if (!response.ok) {

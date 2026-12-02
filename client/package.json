@@ -4,13 +4,14 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "vite --port 5173 --strictPort",
     "typecheck": "tsc --noEmit",
     "build": "pnpm typecheck && vite build",
     "preview": "vite preview"
   },
   "dependencies": {
     "@ant-design/icons": "^6.3.4",
+    "@auth0/auth0-react": "^2.31.0",
     "antd": "^6.7.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

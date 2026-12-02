@@ -1,9 +1,9 @@
 export function validateAuthMode(
   mode: unknown,
   environment: unknown,
-): 'disabled' | 'mock' {
-  if (mode !== 'disabled' && mode !== 'mock') {
-    throw new Error('AUTH_MODE must be disabled or mock');
+): 'disabled' | 'mock' | 'auth0' {
+  if (mode !== 'disabled' && mode !== 'mock' && mode !== 'auth0') {
+    throw new Error('AUTH_MODE must be disabled, mock or auth0');
   }
   if (
     mode === 'mock' &&

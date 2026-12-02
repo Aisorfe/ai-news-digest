@@ -36,6 +36,7 @@
     "@webcrawlerapi/google-news-url-resolver": "0.1.0",
     "dotenv": "^17.0.0",
     "drizzle-orm": "^0.44.0",
+    "jose": "^6.2.19",
     "jsdom": "29.1.1",
     "pg": "^8.16.0",
     "puppeteer": "25.18.1",

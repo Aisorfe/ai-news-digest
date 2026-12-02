@@ -1,6 +1,7 @@
 import { Alert, Modal } from 'antd';
 import { useState } from 'react';
-import { apiFetch, type Topic } from './api';
+import type { Topic } from './api';
+import { useSession } from './session';
 
 export function DeleteTopicModal({
   topic,
@@ -11,6 +12,7 @@ export function DeleteTopicModal({
   onClose: () => void;
   onDeleted: (id: string) => void;
 }) {
+  const { apiFetch } = useSession();
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string>();
 

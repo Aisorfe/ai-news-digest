@@ -1,4 +1,5 @@
 import { validateAuthMode } from '../auth/auth-mode';
+import { readAuth0Config } from '../auth/auth0.config';
 import { validateTopicsConfig } from '../topics/topics.config';
 import { readArticleResolverConfig } from '../article-resolver/article-resolver.config';
 import { validateDatabaseConfig } from './database';
@@ -18,6 +19,7 @@ export function validateEnvironment(config: Record<string, unknown>) {
     ...validateDatabaseConfig(config),
     ...validateTopicsConfig(config),
     ...readArticleResolverConfig(config),
+    ...(authMode === 'auth0' ? readAuth0Config(config) : {}),
     PORT: port,
     AUTH_MODE: authMode,
   };

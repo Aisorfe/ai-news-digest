@@ -2,6 +2,7 @@ import {
   AppstoreOutlined,
   DeleteOutlined,
   FileTextOutlined,
+  LogoutOutlined,
   PlusOutlined,
   ReloadOutlined,
   TagsOutlined,
@@ -12,6 +13,7 @@ import {
   Button,
   Card,
   Collapse,
+  Dropdown,
   Empty,
   Layout,
   Menu,
@@ -22,7 +24,8 @@ import {
   Typography,
 } from 'antd';
 import { useEffect, useRef, useState } from 'react';
-import { apiFetch, type Topic } from './api';
+import type { ApiFetch, Topic } from './api';
+import { useSession } from './session';
 import { CreateTopicModal } from './create-topic-modal';
 import { DeleteTopicModal } from './delete-topic-modal';
 
@@ -167,6 +170,7 @@ function EventCard({ event, isNew }: { event: FeedEvent; isNew: boolean }) {
 }
 
 async function loadJson<T>(
+  apiFetch: ApiFetch,
   path: `/${string}`,
   signal: AbortSignal,
 ): Promise<T> {
@@ -174,7 +178,7 @@ async function loadJson<T>(
   if (!response.ok) {
     throw new Error(
       response.status === 401
-        ? 'Локальная авторизация недоступна. Проверьте, что API запущен с AUTH_MODE=mock.'
+        ? 'API отклонил авторизацию.'
         : `API вернул ошибку HTTP ${response.status}.`,
     );
   }
@@ -182,6 +186,7 @@ async function loadJson<T>(
 }
 
 export function Feed() {
+  const { apiFetch, name, logout } = useSession();
   const [sort, setSort] = useState<Sort>('updated');
   const [hotOnly, setHotOnly] = useState(false);
   const [topicId, setTopicId] = useState<string>();
@@ -206,7 +211,7 @@ export function Feed() {
   useEffect(() => {
     const controller = new AbortController();
     setTopicsError(false);
-    void loadJson<Topic[]>('/users/me/topics', controller.signal)
+    void loadJson<Topic[]>(apiFetch, '/users/me/topics', controller.signal)
       .then((result) => {
         if (!controller.signal.aborted) setTopics(result);
       })
@@ -214,7 +219,7 @@ export function Feed() {
         if (!controller.signal.aborted) setTopicsError(true);
       });
     return () => controller.abort();
-  }, [revision]);
+  }, [apiFetch, revision]);
 
   const selectedTopic = topics.find(({ id }) => id === topicId);
   const selectedTopicName = selectedTopic?.text;
@@ -241,12 +246,14 @@ export function Feed() {
       if (!previous) setLoading(true);
       try {
         const [feed, all] = await Promise.all([
-          loadJson<FeedEvent[]>(path, controller.signal),
+          loadJson<FeedEvent[]>(apiFetch, path, controller.signal),
           topicId === undefined
             ? undefined
-            : loadJson<FeedEvent[]>('/users/me/feed', controller.signal).catch(
-                () => undefined,
-              ),
+            : loadJson<FeedEvent[]>(
+                apiFetch,
+                '/users/me/feed',
+                controller.signal,
+              ).catch(() => undefined),
         ]);
         if (!controller.signal.aborted) {
           const globalFeed = topicId === undefined ? feed : all;
@@ -307,7 +314,7 @@ export function Feed() {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', refreshVisible);
     };
-  }, [sort, topicId, selectedTopicName, revision]);
+  }, [apiFetch, sort, topicId, selectedTopicName, revision]);
 
   const topicCounts = new Map<string, number>();
   for (const event of allEvents ?? [])
@@ -401,8 +408,29 @@ export function Feed() {
               {selectedTopic?.text ?? 'Все события'}
             </Typography.Title>
             <div className="feed-user">
-              <Avatar size={32}>A</Avatar>
-              <span>local-alice</span>
+              <Dropdown
+                trigger={['click']}
+                placement="bottomRight"
+                menu={{
+                  items: [
+                    { key: 'logout', label: 'Выйти', icon: <LogoutOutlined /> },
+                  ],
+                  onClick: () => void logout?.(),
+                }}
+                disabled={!logout}
+              >
+                <button
+                  type="button"
+                  className="feed-user-trigger"
+                  aria-haspopup={logout ? 'menu' : undefined}
+                  disabled={!logout}
+                >
+                  <Avatar size={32}>{name.slice(0, 1).toUpperCase()}</Avatar>
+                  <span className="feed-user-name" title={name}>
+                    {name}
+                  </span>
+                </button>
+              </Dropdown>
             </div>
           </header>
 
