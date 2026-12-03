@@ -28,3 +28,16 @@ export class CreateTopicPipe implements PipeTransform<unknown, CreateTopicDto> {
     return parseCreateTopic(value);
   }
 }
+
+@Injectable()
+export class CreateTopicsPipe implements PipeTransform<
+  unknown,
+  CreateTopicDto[]
+> {
+  transform(value: unknown): CreateTopicDto[] {
+    if (!Array.isArray(value) || value.length < 1 || value.length > 10) {
+      throw new BadRequestException('Body must be an array of 1 to 10 topics');
+    }
+    return value.map(parseCreateTopic);
+  }
+}

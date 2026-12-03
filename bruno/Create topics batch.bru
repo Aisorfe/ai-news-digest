@@ -1,0 +1,26 @@
+meta {
+  name: Create topics batch
+  type: http
+  seq: 20
+}
+
+post {
+  url: {{baseUrl}}/users/me/topics/batch
+  body: json
+  auth: bearer
+}
+
+headers {
+  Content-Type: application/json
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  [
+    { "text": "ai safety" },
+    { "text": "world chess" }
+  ]
+}

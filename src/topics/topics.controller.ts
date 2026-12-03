@@ -12,7 +12,11 @@ import {
 } from '@nestjs/common';
 import { AuthGuard, CurrentUser } from '../auth/auth';
 import type { AuthenticatedUser } from '../auth/authenticated-user';
-import { CreateTopicDto, CreateTopicPipe } from './create-topic.dto';
+import {
+  CreateTopicDto,
+  CreateTopicPipe,
+  CreateTopicsPipe,
+} from './create-topic.dto';
 import { TopicsService } from './topics.service';
 
 @Controller('users/me/topics')
@@ -43,5 +47,14 @@ export class TopicsController {
     const result = await this.topics.create(user, body);
     response.status(result.created ? 201 : 200);
     return result.topic;
+  }
+
+  @Post('batch')
+  @HttpCode(200)
+  createBatch(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body(CreateTopicsPipe) body: CreateTopicDto[],
+  ) {
+    return this.topics.createBatch(user, body);
   }
 }

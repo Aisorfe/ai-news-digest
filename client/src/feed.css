@@ -67,6 +67,23 @@ body {
   color: #a7b6d2;
 }
 
+.sidebar-topic-label,
+.topic-sort {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.topic-sort .ant-btn {
+  color: #a7b6d2;
+}
+
+.topic-sort .ant-btn[aria-pressed='true'],
+.topic-sort .ant-btn:hover {
+  color: #fff;
+  background: #244480;
+}
+
 .add-topic-button.ant-btn {
   color: #d3e1ff;
 }

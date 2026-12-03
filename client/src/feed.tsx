@@ -1,10 +1,13 @@
 import {
   AppstoreOutlined,
+  BellOutlined,
+  CalendarOutlined,
   DeleteOutlined,
   FileTextOutlined,
   LogoutOutlined,
   PlusOutlined,
   ReloadOutlined,
+  SortDescendingOutlined,
   TagsOutlined,
 } from '@ant-design/icons';
 import {
@@ -21,6 +24,7 @@ import {
   Skeleton,
   Switch,
   Tag,
+  Tooltip,
   Typography,
 } from 'antd';
 import { useEffect, useRef, useState } from 'react';
@@ -62,7 +66,7 @@ function articleCountLabel(count: number) {
 }
 
 function isHotEvent(event: FeedEvent) {
-  return event.articles.length > 3;
+  return event.articles.length >= 5;
 }
 
 function EventCard({ event, isNew }: { event: FeedEvent; isNew: boolean }) {
@@ -193,6 +197,9 @@ export function Feed() {
   const [newTopicOpen, setNewTopicOpen] = useState(false);
   const [topicToDelete, setTopicToDelete] = useState<Topic>();
   const [topics, setTopics] = useState<Topic[]>([]);
+  const [topicSort, setTopicSort] = useState<'created' | 'events' | 'unread'>(
+    'created',
+  );
   const [topicsError, setTopicsError] = useState(false);
   const [revision, setRevision] = useState(0);
   const [events, setEvents] = useState<FeedEvent[]>([]);
@@ -321,8 +328,20 @@ export function Feed() {
     for (const name of event.topics)
       topicCounts.set(name, (topicCounts.get(name) ?? 0) + 1);
   const refresh = () => setRevision((value) => value + 1);
+  const topicSortRank = (topic: Topic) => {
+    switch (topicSort) {
+      case 'events':
+        return topicCounts.get(topic.text) ?? 0;
+      case 'unread':
+        return Number(unreadTopics.has(topic.text));
+      case 'created':
+        return 0;
+    }
+  };
   const sortedTopics = topics.toSorted(
-    (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt),
+    (a, b) =>
+      topicSortRank(b) - topicSortRank(a) ||
+      Date.parse(a.createdAt) - Date.parse(b.createdAt),
   );
   const visibleEvents = hotOnly ? events.filter(isHotEvent) : events;
 
@@ -337,16 +356,55 @@ export function Feed() {
         </div>
         <nav aria-label="Темы ленты">
           <div className="sidebar-heading">
-            <span>Темы</span>
-            <Button
-              type="text"
-              size="small"
-              className="add-topic-button"
-              icon={<PlusOutlined />}
-              onClick={() => setNewTopicOpen(true)}
+            <div className="sidebar-topic-label">
+              <span>Темы ({topics.length})</span>
+              <Tooltip title="Новая тема">
+                <Button
+                  type="text"
+                  size="small"
+                  className="add-topic-button"
+                  icon={<PlusOutlined />}
+                  aria-label="Новая тема"
+                  onClick={() => setNewTopicOpen(true)}
+                />
+              </Tooltip>
+            </div>
+            <div
+              className="topic-sort"
+              role="group"
+              aria-label="Сортировка тем"
             >
-              Новая тема
-            </Button>
+              <Tooltip title="По дате создания">
+                <Button
+                  type="text"
+                  size="small"
+                  icon={<CalendarOutlined />}
+                  aria-label="По дате создания"
+                  aria-pressed={topicSort === 'created'}
+                  onClick={() => setTopicSort('created')}
+                />
+              </Tooltip>
+              <Tooltip title="По количеству событий">
+                <Button
+                  type="text"
+                  size="small"
+                  icon={<SortDescendingOutlined />}
+                  aria-label="По количеству событий"
+                  aria-pressed={topicSort === 'events'}
+                  onClick={() => setTopicSort('events')}
+                />
+              </Tooltip>
+              <Tooltip title="С новыми событиями сначала">
+                <Button
+                  type="text"
+                  size="small"
+                  icon={<BellOutlined />}
+                  aria-label="С новыми событиями сначала"
+                  aria-pressed={topicSort === 'unread'}
+                  onClick={() => setTopicSort('unread')}
+                />
+              </Tooltip>
+            </div>
           </div>
           <Menu
             mode="inline"

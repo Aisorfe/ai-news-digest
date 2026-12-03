@@ -1,7 +1,9 @@
 import {
   BadGatewayException,
   GatewayTimeoutException,
+  HttpException,
   Injectable,
+  Logger,
   NotFoundException,
   ServiceUnavailableException,
   UnprocessableEntityException,
@@ -9,7 +11,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { validateIdentity } from '../auth/auth';
 import type { AuthenticatedUser } from '../auth/authenticated-user';
-import { parseCreateTopic } from './create-topic.dto';
+import { parseCreateTopic, type CreateTopicDto } from './create-topic.dto';
 import { validateTopicPlan } from './topic-plan';
 import { TopicQueryGenerator } from './topic-query.generator';
 import { TopicsRepository } from './topics.repository';
@@ -18,6 +20,7 @@ import type { TopicResponse } from './topics.types';
 
 @Injectable()
 export class TopicsService {
+  private readonly logger = new Logger(TopicsService.name);
   private readonly source: string;
   private readonly sourceParams: Record<string, unknown>;
   constructor(
@@ -80,6 +83,29 @@ export class TopicsService {
       this.sourceParams,
     );
     return this.response(result.topic, result.created);
+  }
+
+  async createBatch(identity: AuthenticatedUser, topics: CreateTopicDto[]) {
+    const results = [];
+    for (const body of topics) {
+      try {
+        const result = await this.create(identity, body);
+        results.push({ status: result.created ? 201 : 200, ...result });
+      } catch (error) {
+        if (!(error instanceof HttpException)) {
+          this.logger.error('Batch topic creation failed', error);
+        }
+        results.push({
+          status: error instanceof HttpException ? error.getStatus() : 500,
+          text: body.text,
+          error:
+            error instanceof HttpException
+              ? error.message
+              : 'Topic creation failed',
+        });
+      }
+    }
+    return results;
   }
 
   private response(
