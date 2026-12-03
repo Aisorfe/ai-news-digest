@@ -8,6 +8,7 @@ import { Feed } from './feed';
 const mockSession = {
   apiFetch: createApiFetch(async () => 'local-alice'),
   name: 'local-alice',
+  preferenceScope: 'mock:local-alice',
 };
 
 function AuthScreen({ children }: { children: ReactNode }) {
@@ -136,6 +137,7 @@ function Auth0Feed() {
       value={{
         apiFetch,
         name: user?.name || user?.email || 'Пользователь',
+        preferenceScope: user?.sub ? `auth0:${user.sub}` : '',
         logout: signOut,
       }}
     >

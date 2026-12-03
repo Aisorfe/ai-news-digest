@@ -1,0 +1,15 @@
+meta {
+  name: Get worker status
+  type: http
+  seq: 21
+}
+
+get {
+  url: {{baseUrl}}/worker/status
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{token}}
+}

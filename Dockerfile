@@ -30,6 +30,7 @@ FROM node-build AS web-build
 COPY client/package.json client/pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY client/index.html client/tsconfig.json ./
+COPY client/public ./public
 COPY client/src ./src
 ARG VITE_AUTH0_DOMAIN
 ARG VITE_AUTH0_CLIENT_ID

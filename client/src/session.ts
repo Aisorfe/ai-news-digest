@@ -4,6 +4,7 @@ import type { ApiFetch } from './api';
 type Session = {
   apiFetch: ApiFetch;
   name: string;
+  preferenceScope: string;
   logout?: () => Promise<void>;
 };
 

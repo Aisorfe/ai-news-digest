@@ -48,13 +48,9 @@ body {
 }
 
 .brand-icon {
-  display: grid;
-  place-items: center;
   width: 36px;
   height: 36px;
-  border-radius: 10px;
-  background: #315ee9;
-  color: white;
+  flex-shrink: 0;
 }
 
 .sidebar-heading {
@@ -65,6 +61,48 @@ body {
   font-size: 13px;
   font-weight: 650;
   color: #a7b6d2;
+}
+
+.sidebar-topic-search {
+  margin: 0 12px 9px;
+}
+
+.sidebar-topic-search .ant-input-affix-wrapper {
+  min-height: 30px;
+  padding-inline: 8px;
+  border-color: transparent;
+  border-radius: 6px;
+  background: #1b2b46;
+  box-shadow: none;
+}
+
+.sidebar-topic-search .ant-input-affix-wrapper:hover {
+  border-color: #3a5073;
+}
+
+.sidebar-topic-search .ant-input-affix-wrapper:focus-within {
+  border-color: #7297ff;
+}
+
+.sidebar-topic-search .ant-input {
+  background: transparent;
+  color: #f6f8ff;
+}
+
+.sidebar-topic-search .ant-input::placeholder,
+.sidebar-topic-search .ant-input-prefix,
+.sidebar-topic-search .ant-input-clear-icon {
+  color: #a7b6d2;
+}
+
+.sidebar-topic-search .ant-input-clear-icon:hover {
+  color: #fff;
+}
+
+.sidebar-topic-search-empty {
+  margin: 8px 12px;
+  color: #a7b6d2;
+  font-size: 13px;
 }
 
 .sidebar-topic-label,
@@ -105,13 +143,20 @@ body {
 }
 
 .topic-status {
-  display: inline-flex;
   flex: none;
+}
+
+.topic-menu-icon {
+  position: relative;
+  display: inline-flex;
   align-items: center;
-  gap: 7px;
 }
 
 .topic-unread-dot {
+  position: absolute;
+  inset-inline-start: -16px;
+  top: 50%;
+  transform: translateY(-50%);
   width: 7px;
   height: 7px;
   border-radius: 50%;

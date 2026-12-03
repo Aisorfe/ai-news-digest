@@ -61,6 +61,8 @@ services:
 
   api:
     <<: *backend
+    volumes:
+      - worker_logs:/app/logs:ro
     command: ['sh', '-ec', 'node scripts/migrate.cjs && exec node dist/main.js']
     depends_on:
       db:
@@ -80,6 +82,8 @@ services:
 
   worker:
     <<: *backend
+    volumes:
+      - worker_logs:/app/logs
     command: ['node', 'dist/rss-worker.js']
     depends_on:
       api:
@@ -108,6 +112,7 @@ services:
       - caddy_config:/config
 
 volumes:
+  worker_logs:
   postgres_data:
   caddy_data:
   caddy_config:

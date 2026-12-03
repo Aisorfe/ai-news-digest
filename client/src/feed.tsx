@@ -1,12 +1,14 @@
 import {
   AppstoreOutlined,
   BellOutlined,
+  BugOutlined,
   CalendarOutlined,
   DeleteOutlined,
   FileTextOutlined,
   LogoutOutlined,
   PlusOutlined,
   ReloadOutlined,
+  SearchOutlined,
   SortDescendingOutlined,
   TagsOutlined,
 } from '@ant-design/icons';
@@ -18,6 +20,7 @@ import {
   Collapse,
   Dropdown,
   Empty,
+  Input,
   Layout,
   Menu,
   Select,
@@ -27,13 +30,76 @@ import {
   Tooltip,
   Typography,
 } from 'antd';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ApiFetch, Topic } from './api';
 import { useSession } from './session';
 import { CreateTopicModal } from './create-topic-modal';
 import { DeleteTopicModal } from './delete-topic-modal';
+import { WorkerStatusModal } from './worker-status-modal';
 
 type Sort = 'updated' | 'publishedAt' | 'articleCount';
+type TopicSort = 'created' | 'events' | 'unread';
+
+function readFeedUnread(key: string) {
+  const known = new Set<string>();
+  const pending = new Map<string | undefined, Set<string>>();
+  try {
+    const saved = JSON.parse(localStorage.getItem(key) ?? 'null');
+    for (const id of Array.isArray(saved?.known) ? saved.known : []) {
+      if (typeof id === 'string') known.add(id);
+    }
+    for (const entry of Array.isArray(saved?.pending) ? saved.pending : []) {
+      if (!Array.isArray(entry)) continue;
+      const [name, ids] = entry;
+      if ((name === null || typeof name === 'string') && Array.isArray(ids)) {
+        pending.set(
+          name ?? undefined,
+          new Set(ids.filter((id) => typeof id === 'string')),
+        );
+      }
+    }
+    return { known, pending, baseline: saved?.baseline === true };
+  } catch {
+    return { known, pending, baseline: false };
+  }
+}
+
+function topicsWithPendingEvents(
+  pending: Map<string | undefined, Set<string>>,
+) {
+  return new Set(
+    [...pending].flatMap(([name, ids]) =>
+      name !== undefined && ids.size > 0 ? [name] : [],
+    ),
+  );
+}
+
+function readFeedPreferences(key: string) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(key) ?? 'null');
+    const sort: Sort =
+      saved?.sort === 'publishedAt' || saved?.sort === 'articleCount'
+        ? saved.sort
+        : 'updated';
+    const topicSort: TopicSort =
+      saved?.topicSort === 'events' || saved?.topicSort === 'unread'
+        ? saved.topicSort
+        : 'created';
+    const topicId =
+      typeof saved?.topicId === 'string' ? saved.topicId : undefined;
+    const topicSearch =
+      typeof saved?.topicSearch === 'string' ? saved.topicSearch : '';
+    return {
+      sort,
+      topicSort,
+      topicId,
+      topicSearch,
+      hotOnly: saved?.hotOnly === true,
+    };
+  } catch {
+    return undefined;
+  }
+}
 
 type Article = {
   id: string;
@@ -190,15 +256,29 @@ async function loadJson<T>(
 }
 
 export function Feed() {
-  const { apiFetch, name, logout } = useSession();
-  const [sort, setSort] = useState<Sort>('updated');
-  const [hotOnly, setHotOnly] = useState(false);
-  const [topicId, setTopicId] = useState<string>();
+  const { apiFetch, name, logout, preferenceScope } = useSession();
+  const preferencesKey = `ai-news-digest:feed:${preferenceScope}`;
+  const unreadKey = `${preferencesKey}:unread`;
+  const [initialPreferences] = useState(() =>
+    preferenceScope ? readFeedPreferences(preferencesKey) : undefined,
+  );
+  const [sort, setSort] = useState<Sort>(initialPreferences?.sort ?? 'updated');
+  const [hotOnly, setHotOnly] = useState(initialPreferences?.hotOnly ?? false);
+  const [topicId, setTopicId] = useState<string | undefined>(
+    initialPreferences?.topicId,
+  );
+  const [restoringTopic, setRestoringTopic] = useState(
+    initialPreferences?.topicId !== undefined,
+  );
   const [newTopicOpen, setNewTopicOpen] = useState(false);
+  const [workerStatusOpen, setWorkerStatusOpen] = useState(false);
   const [topicToDelete, setTopicToDelete] = useState<Topic>();
   const [topics, setTopics] = useState<Topic[]>([]);
-  const [topicSort, setTopicSort] = useState<'created' | 'events' | 'unread'>(
-    'created',
+  const [topicSearch, setTopicSearch] = useState(
+    initialPreferences?.topicSearch ?? '',
+  );
+  const [topicSort, setTopicSort] = useState<TopicSort>(
+    initialPreferences?.topicSort ?? 'created',
   );
   const [topicsError, setTopicsError] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -207,31 +287,88 @@ export function Feed() {
   const loadedFeed = useRef<{ topicId: string | undefined } | undefined>(
     undefined,
   );
-  const knownEventIds = useRef(new Set<string>());
-  const pendingNewEvents = useRef(new Map<string | undefined, Set<string>>());
+  const [initialUnread] = useState(() => readFeedUnread(unreadKey));
+  const knownEventIds = useRef(initialUnread.known);
+  const pendingNewEvents = useRef(initialUnread.pending);
   const [allEvents, setAllEvents] = useState<FeedEvent[]>();
-  const hasFeedBaseline = useRef(false);
-  const [unreadTopics, setUnreadTopics] = useState<Set<string>>(new Set());
+  const hasFeedBaseline = useRef(initialUnread.baseline);
+  const [unreadTopics, setUnreadTopics] = useState(() =>
+    topicsWithPendingEvents(initialUnread.pending),
+  );
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
+
+  const syncUnread = useCallback(() => {
+    setUnreadTopics(topicsWithPendingEvents(pendingNewEvents.current));
+    if (!preferenceScope) return;
+    try {
+      localStorage.setItem(
+        unreadKey,
+        JSON.stringify({
+          baseline: hasFeedBaseline.current,
+          known: [...knownEventIds.current],
+          pending: [...pendingNewEvents.current].map(([name, ids]) => [
+            name,
+            [...ids],
+          ]),
+        }),
+      );
+    } catch {
+      // The feed remains usable when browser storage is disabled.
+    }
+  }, [preferenceScope, unreadKey]);
+
+  useEffect(() => {
+    if (!preferenceScope || restoringTopic) return;
+    try {
+      localStorage.setItem(
+        preferencesKey,
+        JSON.stringify({ sort, hotOnly, topicId, topicSort, topicSearch }),
+      );
+    } catch {
+      // The feed remains usable when browser storage is disabled.
+    }
+  }, [
+    preferenceScope,
+    preferencesKey,
+    restoringTopic,
+    sort,
+    hotOnly,
+    topicId,
+    topicSort,
+    topicSearch,
+  ]);
 
   useEffect(() => {
     const controller = new AbortController();
     setTopicsError(false);
     void loadJson<Topic[]>(apiFetch, '/users/me/topics', controller.signal)
       .then((result) => {
-        if (!controller.signal.aborted) setTopics(result);
+        if (controller.signal.aborted) return;
+        setTopics(result);
+        if (restoringTopic) {
+          setTopicId((current) =>
+            result.some(({ id }) => id === current) ? current : undefined,
+          );
+          setRestoringTopic(false);
+        }
       })
       .catch(() => {
-        if (!controller.signal.aborted) setTopicsError(true);
+        if (controller.signal.aborted) return;
+        setTopicsError(true);
+        if (restoringTopic) {
+          setTopicId(undefined);
+          setRestoringTopic(false);
+        }
       });
     return () => controller.abort();
-  }, [apiFetch, revision]);
+  }, [apiFetch, revision, restoringTopic]);
 
   const selectedTopic = topics.find(({ id }) => id === topicId);
   const selectedTopicName = selectedTopic?.text;
 
   useEffect(() => {
+    if (restoringTopic) return;
     const controller = new AbortController();
     const params = new URLSearchParams();
     if (sort !== 'updated') params.set('sort', sort);
@@ -245,55 +382,55 @@ export function Feed() {
       setNewEventIds(new Set());
     }
 
+    function registerEvents(feed: FeedEvent[], isGlobal = false) {
+      for (const event of feed) {
+        if (knownEventIds.current.has(event.id)) continue;
+        knownEventIds.current.add(event.id);
+        if (!hasFeedBaseline.current) continue;
+        for (const name of [undefined, ...event.topics]) {
+          const pending =
+            pendingNewEvents.current.get(name) ?? new Set<string>();
+          pending.add(event.id);
+          pendingNewEvents.current.set(name, pending);
+        }
+      }
+      if (isGlobal) {
+        hasFeedBaseline.current = true;
+        setAllEvents(feed);
+      }
+      syncUnread();
+    }
+
     let inFlight = false;
     async function load() {
       if (inFlight) return;
       inFlight = true;
       const previous = loadedFeed.current;
       if (!previous) setLoading(true);
+      const globalRefresh =
+        topicId === undefined
+          ? undefined
+          : loadJson<FeedEvent[]>(apiFetch, '/users/me/feed', controller.signal)
+              .then((feed) => {
+                if (!controller.signal.aborted) registerEvents(feed, true);
+              })
+              .catch(() => undefined);
       try {
-        const [feed, all] = await Promise.all([
-          loadJson<FeedEvent[]>(apiFetch, path, controller.signal),
-          topicId === undefined
-            ? undefined
-            : loadJson<FeedEvent[]>(
-                apiFetch,
-                '/users/me/feed',
-                controller.signal,
-              ).catch(() => undefined),
-        ]);
+        const feed = await loadJson<FeedEvent[]>(
+          apiFetch,
+          path,
+          controller.signal,
+        );
         if (!controller.signal.aborted) {
-          const globalFeed = topicId === undefined ? feed : all;
-          for (const event of [...(globalFeed ?? []), ...feed]) {
-            if (knownEventIds.current.has(event.id)) continue;
-            knownEventIds.current.add(event.id);
-            if (!hasFeedBaseline.current) continue;
-            for (const name of [undefined, ...event.topics]) {
-              const pending =
-                pendingNewEvents.current.get(name) ?? new Set<string>();
-              pending.add(event.id);
-              pendingNewEvents.current.set(name, pending);
-            }
-          }
+          registerEvents(feed, topicId === undefined);
           const pending = pendingNewEvents.current.get(selectedTopicName);
-          const additions = feed
-            .filter(({ id }) => pending?.delete(id))
-            .map(({ id }) => id);
-
-          if (globalFeed) hasFeedBaseline.current = true;
-          setUnreadTopics(
+          loadedFeed.current = { topicId };
+          setNewEventIds(
             new Set(
-              [...pendingNewEvents.current].flatMap(([name, ids]) =>
-                name !== undefined && ids.size > 0 ? [name] : [],
-              ),
+              feed.filter(({ id }) => pending?.has(id)).map(({ id }) => id),
             ),
           );
-          loadedFeed.current = { topicId };
-          if (additions.length)
-            setNewEventIds((current) => new Set([...current, ...additions]));
           setEvents(feed);
-          if (topicId === undefined) setAllEvents(feed);
-          else if (all) setAllEvents(all);
           setError(undefined);
         }
       } catch (cause) {
@@ -306,8 +443,9 @@ export function Feed() {
                 : 'Повторите попытку.',
           );
       } finally {
-        inFlight = false;
         if (!controller.signal.aborted) setLoading(false);
+        await globalRefresh;
+        inFlight = false;
       }
     }
     const refreshVisible = () => {
@@ -321,7 +459,15 @@ export function Feed() {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', refreshVisible);
     };
-  }, [apiFetch, sort, topicId, selectedTopicName, revision]);
+  }, [
+    apiFetch,
+    sort,
+    topicId,
+    selectedTopicName,
+    revision,
+    restoringTopic,
+    syncUnread,
+  ]);
 
   const topicCounts = new Map<string, number>();
   for (const event of allEvents ?? [])
@@ -338,20 +484,60 @@ export function Feed() {
         return 0;
     }
   };
-  const sortedTopics = topics.toSorted(
-    (a, b) =>
-      topicSortRank(b) - topicSortRank(a) ||
-      Date.parse(a.createdAt) - Date.parse(b.createdAt),
-  );
-  const visibleEvents = hotOnly ? events.filter(isHotEvent) : events;
+  const topicSearchQuery = topicSearch.trimStart().toLowerCase();
+  const sortedTopics = topics
+    .filter(({ text }) => text.toLowerCase().includes(topicSearchQuery))
+    .sort(
+      (a, b) =>
+        topicSortRank(b) - topicSortRank(a) ||
+        Date.parse(a.createdAt) - Date.parse(b.createdAt),
+    );
+  const hasLoadedSelection =
+    loadedFeed.current !== undefined && loadedFeed.current.topicId === topicId;
+  const cachedEvents = hasLoadedSelection
+    ? undefined
+    : allEvents?.filter(
+        (event) =>
+          topicId === undefined ||
+          (selectedTopicName !== undefined &&
+            event.topics.includes(selectedTopicName)),
+      );
+  const eventSortValue = (event: FeedEvent) => {
+    if (sort === 'articleCount') return event.articles.length;
+    if (sort === 'publishedAt') {
+      return Math.max(
+        Number.MIN_SAFE_INTEGER,
+        ...event.articles.map(({ publishedAt }) =>
+          publishedAt ? Date.parse(publishedAt) : Number.MIN_SAFE_INTEGER,
+        ),
+      );
+    }
+    return Date.parse(event.lastMaterialUpdateAt);
+  };
+  const displayEvents =
+    cachedEvents?.sort((a, b) => eventSortValue(b) - eventSortValue(a)) ??
+    (hasLoadedSelection ? events : []);
+  const visibleEvents = hotOnly
+    ? displayEvents.filter(isHotEvent)
+    : displayEvents;
+  const showSkeleton =
+    (loading || !hasLoadedSelection) && !error && !cachedEvents?.length;
+  const selectTopic = (nextTopicId: string | undefined) => {
+    if (nextTopicId === topicId) return;
+    if (!error && (hasLoadedSelection || cachedEvents?.length)) {
+      const pending = pendingNewEvents.current.get(selectedTopicName);
+      for (const { id } of visibleEvents) pending?.delete(id);
+      syncUnread();
+    }
+    setError(undefined);
+    setTopicId(nextTopicId);
+  };
 
   return (
     <Layout className="feed-shell">
       <aside className="feed-sidebar">
         <div className="feed-brand">
-          <span className="brand-icon" aria-hidden="true">
-            <FileTextOutlined />
-          </span>
+          <img className="brand-icon" src="/favicon.svg" alt="" />
           <span>AI News Digest</span>
         </div>
         <nav aria-label="Темы ленты">
@@ -406,11 +592,22 @@ export function Feed() {
               </Tooltip>
             </div>
           </div>
+          <div className="sidebar-topic-search">
+            <Input
+              allowClear
+              size="small"
+              prefix={<SearchOutlined />}
+              placeholder="Поиск по темам"
+              aria-label="Поиск по темам"
+              value={topicSearch}
+              onChange={(event) => setTopicSearch(event.target.value)}
+            />
+          </div>
           <Menu
             mode="inline"
             theme="dark"
             selectedKeys={[topicId === undefined ? 'all' : topicId]}
-            onClick={({ key }) => setTopicId(key === 'all' ? undefined : key)}
+            onClick={({ key }) => selectTopic(key === 'all' ? undefined : key)}
             items={[
               {
                 key: 'all',
@@ -423,28 +620,35 @@ export function Feed() {
               },
               ...sortedTopics.map(({ id, text }) => ({
                 key: id,
-                icon: <TagsOutlined />,
+                icon: (
+                  <span className="topic-menu-icon">
+                    {unreadTopics.has(text) && (
+                      <span
+                        className="topic-unread-dot"
+                        role="img"
+                        aria-label="Есть новые события"
+                        title="Есть новые события"
+                      />
+                    )}
+                    <TagsOutlined />
+                  </span>
+                ),
                 label: (
                   <span className="topic-menu-item">
                     <span className="topic-name" title={text}>
                       {text}
                     </span>
                     <span className="topic-status">
-                      {unreadTopics.has(text) && (
-                        <span
-                          className="topic-unread-dot"
-                          role="img"
-                          aria-label="Есть новые события"
-                          title="Есть новые события"
-                        />
-                      )}
-                      <span>{topicCounts.get(text) ?? 0}</span>
+                      {topicCounts.get(text) ?? 0}
                     </span>
                   </span>
                 ),
               })),
             ]}
           />
+          {!topicsError && topicSearchQuery && sortedTopics.length === 0 && (
+            <div className="sidebar-topic-search-empty">Темы не найдены</div>
+          )}
           {topicsError && (
             <Alert
               type="error"
@@ -466,6 +670,14 @@ export function Feed() {
               {selectedTopic?.text ?? 'Все события'}
             </Typography.Title>
             <div className="feed-user">
+              <Tooltip title="Диагностика воркера">
+                <Button
+                  type="text"
+                  icon={<BugOutlined />}
+                  aria-label="Диагностика воркера"
+                  onClick={() => setWorkerStatusOpen(true)}
+                />
+              </Tooltip>
               <Dropdown
                 trigger={['click']}
                 placement="bottomRight"
@@ -491,10 +703,16 @@ export function Feed() {
               </Dropdown>
             </div>
           </header>
+          {workerStatusOpen && (
+            <WorkerStatusModal
+              apiFetch={apiFetch}
+              onClose={() => setWorkerStatusOpen(false)}
+            />
+          )}
 
           <div className="feed-toolbar">
             <Typography.Text type="secondary" aria-live="polite">
-              {loading
+              {showSkeleton
                 ? 'Загрузка событий…'
                 : error
                   ? ''
@@ -545,7 +763,7 @@ export function Feed() {
             aria-busy={loading}
             className="event-list"
           >
-            {loading ? (
+            {showSkeleton ? (
               <>
                 {[0, 1, 2].map((slot) => (
                   <Card key={slot} className="event-card">
@@ -579,7 +797,13 @@ export function Feed() {
                 <EventCard
                   key={event.id}
                   event={event}
-                  isNew={newEventIds.has(event.id)}
+                  isNew={
+                    hasLoadedSelection
+                      ? newEventIds.has(event.id)
+                      : pendingNewEvents.current
+                          .get(selectedTopicName)
+                          ?.has(event.id) === true
+                  }
                 />
               ))
             )}
@@ -595,7 +819,7 @@ export function Feed() {
               ? previous
               : [...previous, created],
           );
-          setTopicId(created.id);
+          selectTopic(created.id);
           setNewTopicOpen(false);
           refresh();
         }}
