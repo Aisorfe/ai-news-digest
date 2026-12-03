@@ -1,0 +1,15 @@
+meta {
+  name: Get feed sidebar
+  type: http
+  seq: 23
+}
+
+get {
+  url: {{baseUrl}}/users/me/feed/sidebar
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{token}}
+}

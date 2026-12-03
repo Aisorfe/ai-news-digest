@@ -1,5 +1,15 @@
 import { Injectable } from '@nestjs/common';
-import { and, asc, desc, eq, exists, or, sql, type SQL } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  exists,
+  inArray,
+  or,
+  sql,
+  type SQL,
+} from 'drizzle-orm';
 import type { AuthenticatedUser } from '../auth/authenticated-user';
 import { DatabaseService } from '../database/database.service';
 import {
@@ -31,6 +41,10 @@ export enum FeedSort {
   ArticleCount = 'articleCount',
 }
 
+export type FeedCursor = { rank: string; updated: string; id: string };
+type FeedOptions =
+  { sidebar: true } | { limit: number; cursor?: FeedCursor; hotOnly: boolean };
+
 @Injectable()
 export class EventsRepository {
   constructor(private readonly database: DatabaseService) {}
@@ -46,6 +60,7 @@ export class EventsRepository {
     identity: AuthenticatedUser,
     topicId?: string,
     sort?: FeedSort,
+    options?: FeedOptions,
   ) {
     const db = this.database.db;
     const [user] = await db
@@ -57,11 +72,18 @@ export class EventsRepository {
           eq(users.authSubject, identity.sub),
         ),
       );
-    if (!user) return [];
+    if (!user) {
+      if (options && 'sidebar' in options)
+        return { total: 0, counts: {}, events: [] };
+      return options && 'limit' in options
+        ? { events: [], nextCursor: null }
+        : [];
+    }
 
-    const matches = (filterTopicId?: string) =>
-      db
-        .selectDistinct({ name: topics.topicText })
+    const matches = (filterTopicId?: string, ids = false) => {
+      const field = ids ? topics.id : topics.topicText;
+      return db
+        .selectDistinct({ value: field })
         .from(userTopics)
         .innerJoin(topics, eq(topics.id, userTopics.topicId))
         .innerJoin(
@@ -86,13 +108,90 @@ export class EventsRepository {
             ),
           ),
         )
-        .orderBy(asc(topics.topicText));
+        .orderBy(asc(field));
+    };
 
-    let entries = await this.findWithArticles(
-      and(eq(events.summaryVersion, events.version), exists(matches(topicId))),
-      sql<string[]>`ARRAY${matches()}`,
+    const condition = and(
+      eq(events.summaryVersion, events.version),
+      exists(matches(topicId)),
     );
-    if (sort === FeedSort.ArticleCount) {
+    const names = sql<string[]>`ARRAY${matches()}`;
+    if (options && 'sidebar' in options) {
+      const index = await db
+        .select({
+          id: events.id,
+          topics: names,
+          topicIds: sql<string[]>`ARRAY${matches(undefined, true)}`,
+        })
+        .from(events)
+        .where(condition);
+      const counts = new Map<string, number>();
+      for (const event of index) {
+        for (const name of event.topics)
+          counts.set(name, (counts.get(name) ?? 0) + 1);
+      }
+      return {
+        total: index.length,
+        counts: Object.fromEntries(counts),
+        events: index,
+      };
+    }
+
+    let nextCursor: string | null = null;
+    let pageIds: string[] | undefined;
+    if (options && 'limit' in options) {
+      const count = sql`(SELECT count(*) FROM ${eventArticles} WHERE ${eventArticles.eventId} = ${events.id})`;
+      const updated = sql`extract(epoch from ${events.lastMaterialUpdateAt})`;
+      const rank =
+        sort === FeedSort.ArticleCount
+          ? count
+          : sort === FeedSort.PublishedAt
+            ? sql`coalesce((SELECT extract(epoch from max(${articles.publishedAt}))
+          FROM ${eventArticles} JOIN ${articles} ON ${articles.id} = ${eventArticles.articleId}
+          WHERE ${eventArticles.eventId} = ${events.id}), -1e20)`
+            : updated;
+      const cursor = options.cursor;
+      const rows = await db
+        .select({
+          id: events.id,
+          rank: sql<string>`(${rank})::text`,
+          updated: sql<string>`(${updated})::text`,
+        })
+        .from(events)
+        .where(
+          and(
+            condition,
+            options.hotOnly ? sql`${count} >= 5` : undefined,
+            cursor
+              ? sql`((${rank}, ${updated}) < (${cursor.rank}::numeric, ${cursor.updated}::numeric)
+          OR ((${rank}, ${updated}) = (${cursor.rank}::numeric, ${cursor.updated}::numeric) AND ${events.id} > ${cursor.id}::uuid))`
+              : undefined,
+          ),
+        )
+        .orderBy(desc(rank), desc(updated), asc(events.id))
+        .limit(options.limit + 1);
+      pageIds = rows.slice(0, options.limit).map(({ id }) => id);
+      if (rows.length > options.limit) {
+        nextCursor = Buffer.from(
+          JSON.stringify(rows[options.limit - 1]),
+        ).toString('base64url');
+      }
+    }
+
+    let entries =
+      pageIds?.length === 0
+        ? []
+        : await this.findWithArticles(
+            pageIds ? and(condition, inArray(events.id, pageIds)) : condition,
+            names,
+          );
+    if (pageIds) {
+      const entriesById = new Map(entries.map((event) => [event.id, event]));
+      entries = pageIds.flatMap((id) => {
+        const event = entriesById.get(id);
+        return event ? [event] : [];
+      });
+    } else if (sort === FeedSort.ArticleCount) {
       entries.sort((a, b) => b.articles.length - a.articles.length);
     } else if (sort === FeedSort.PublishedAt) {
       entries = entries
@@ -107,13 +206,14 @@ export class EventsRepository {
         .sort((a, b) => b.latestPublication - a.latestPublication)
         .map(({ event }) => event);
     }
-    return entries.map((event) => ({
+    const result = entries.map((event) => ({
       ...event,
       summary:
         user.summaryLength === 'short'
           ? event.summaryShort
           : event.summaryStandard,
     }));
+    return pageIds ? { events: result, nextCursor } : result;
   }
 
   private async findWithArticles(

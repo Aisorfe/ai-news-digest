@@ -119,6 +119,13 @@ type FeedEvent = {
   articles: Article[];
 };
 
+type FeedPage = { events: FeedEvent[]; nextCursor: string | null };
+type FeedSidebar = {
+  total: number;
+  counts: Record<string, number>;
+  events: Pick<FeedEvent, 'id' | 'topics'>[];
+};
+
 const dateFormat = new Intl.DateTimeFormat('ru', {
   day: 'numeric',
   month: 'short',
@@ -282,15 +289,16 @@ export function Feed() {
   );
   const [topicsError, setTopicsError] = useState(false);
   const [revision, setRevision] = useState(0);
-  const [events, setEvents] = useState<FeedEvent[]>([]);
-  const [newEventIds, setNewEventIds] = useState<Set<string>>(new Set());
-  const loadedFeed = useRef<{ topicId: string | undefined } | undefined>(
-    undefined,
-  );
+  const [feedPage, setFeedPage] = useState<{ key: string; page: FeedPage }>();
+  const cachedPages = useRef(new Map<string, FeedPage>());
+  const nextPageRequest = useRef<() => void>(() => undefined);
+  const nextPageMarker = useRef<HTMLDivElement>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [moreError, setMoreError] = useState(false);
   const [initialUnread] = useState(() => readFeedUnread(unreadKey));
   const knownEventIds = useRef(initialUnread.known);
   const pendingNewEvents = useRef(initialUnread.pending);
-  const [allEvents, setAllEvents] = useState<FeedEvent[]>();
+  const [sidebar, setSidebar] = useState<FeedSidebar>();
   const hasFeedBaseline = useRef(initialUnread.baseline);
   const [unreadTopics, setUnreadTopics] = useState(() =>
     topicsWithPendingEvents(initialUnread.pending),
@@ -368,90 +376,133 @@ export function Feed() {
   const selectedTopicName = selectedTopic?.text;
 
   useEffect(() => {
-    if (restoringTopic) return;
     const controller = new AbortController();
-    const params = new URLSearchParams();
-    if (sort !== 'updated') params.set('sort', sort);
-    if (topicId !== undefined) params.set('topicId', topicId);
-    const path = params.size
-      ? (`/users/me/feed?${params}` as const)
-      : '/users/me/feed';
-
-    if (loadedFeed.current?.topicId !== topicId) {
-      loadedFeed.current = undefined;
-      setNewEventIds(new Set());
-    }
-
-    function registerEvents(feed: FeedEvent[], isGlobal = false) {
-      for (const event of feed) {
-        if (knownEventIds.current.has(event.id)) continue;
-        knownEventIds.current.add(event.id);
-        if (!hasFeedBaseline.current) continue;
-        for (const name of [undefined, ...event.topics]) {
-          const pending =
-            pendingNewEvents.current.get(name) ?? new Set<string>();
-          pending.add(event.id);
-          pendingNewEvents.current.set(name, pending);
-        }
-      }
-      if (isGlobal) {
-        hasFeedBaseline.current = true;
-        setAllEvents(feed);
-      }
-      syncUnread();
-    }
-
     let inFlight = false;
-    async function load() {
-      if (inFlight) return;
+    async function refreshIndex() {
+      if (inFlight || document.visibilityState !== 'visible') return;
       inFlight = true;
-      const previous = loadedFeed.current;
-      if (!previous) setLoading(true);
-      const globalRefresh =
-        topicId === undefined
-          ? undefined
-          : loadJson<FeedEvent[]>(apiFetch, '/users/me/feed', controller.signal)
-              .then((feed) => {
-                if (!controller.signal.aborted) registerEvents(feed, true);
-              })
-              .catch(() => undefined);
       try {
-        const feed = await loadJson<FeedEvent[]>(
+        const index = await loadJson<FeedSidebar>(
           apiFetch,
-          path,
+          '/users/me/feed/sidebar',
           controller.signal,
         );
-        if (!controller.signal.aborted) {
-          registerEvents(feed, topicId === undefined);
-          const pending = pendingNewEvents.current.get(selectedTopicName);
-          loadedFeed.current = { topicId };
-          setNewEventIds(
-            new Set(
-              feed.filter(({ id }) => pending?.has(id)).map(({ id }) => id),
-            ),
-          );
-          setEvents(feed);
-          setError(undefined);
+        if (controller.signal.aborted) return;
+        for (const event of index.events) {
+          if (knownEventIds.current.has(event.id)) continue;
+          knownEventIds.current.add(event.id);
+          if (!hasFeedBaseline.current) continue;
+          for (const name of [undefined, ...event.topics]) {
+            const pending =
+              pendingNewEvents.current.get(name) ?? new Set<string>();
+            pending.add(event.id);
+            pendingNewEvents.current.set(name, pending);
+          }
         }
-      } catch (cause) {
-        if (!controller.signal.aborted && !previous)
-          setError(
-            cause instanceof TypeError
-              ? 'Проверьте, что локальный API запущен.'
-              : cause instanceof Error
-                ? cause.message
-                : 'Повторите попытку.',
-          );
+        hasFeedBaseline.current = true;
+        setSidebar(index);
+        syncUnread();
+      } catch {
+        // Keep the last successful index until the next refresh.
       } finally {
-        if (!controller.signal.aborted) setLoading(false);
-        await globalRefresh;
         inFlight = false;
       }
     }
-    const refreshVisible = () => {
-      if (document.visibilityState === 'visible') void load();
+    void refreshIndex();
+    const timer = window.setInterval(refreshIndex, 30_000);
+    document.addEventListener('visibilitychange', refreshIndex);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshIndex);
     };
-    void load();
+  }, [apiFetch, revision, syncUnread]);
+
+  const feedKey = JSON.stringify([topicId, sort, hotOnly]);
+  useEffect(() => {
+    if (restoringTopic) return;
+    const controller = new AbortController();
+    const params = new URLSearchParams({ limit: '30' });
+    if (sort !== 'updated') params.set('sort', sort);
+    if (topicId) params.set('topicId', topicId);
+    if (hotOnly) params.set('hotOnly', 'true');
+    let current = cachedPages.current.get(feedKey);
+    let inFlight = false;
+    let firstLoad = true;
+    setError(undefined);
+    setMoreError(false);
+    setLoadingMore(false);
+    setLoading(!current);
+
+    async function loadPage(append = false) {
+      if (inFlight || (append && !current?.nextCursor)) return;
+      inFlight = true;
+      if (append) {
+        setLoadingMore(true);
+        setMoreError(false);
+        params.set('cursor', current!.nextCursor!);
+      } else {
+        params.delete('cursor');
+      }
+      try {
+        const page = await loadJson<FeedPage>(
+          apiFetch,
+          `/users/me/feed/page?${params}`,
+          controller.signal,
+        );
+        if (controller.signal.aborted) return;
+        const previous = current;
+        if (append && previous) {
+          const known = new Set(previous.events.map(({ id }) => id));
+          current = {
+            events: [
+              ...previous.events,
+              ...page.events.filter(({ id }) => !known.has(id)),
+            ],
+            nextCursor: page.nextCursor,
+          };
+        } else if (!firstLoad && previous && previous.events.length > 30) {
+          const seen = new Set(page.events.map(({ id }) => id));
+          current = {
+            events: [
+              ...page.events,
+              ...previous.events.filter(({ id }) => !seen.has(id)),
+            ],
+            nextCursor: previous.nextCursor,
+          };
+        } else {
+          current = page;
+        }
+        cachedPages.current.delete(feedKey);
+        cachedPages.current.set(feedKey, current);
+        if (cachedPages.current.size > 10) {
+          const oldestKey = cachedPages.current.keys().next().value;
+          if (oldestKey !== undefined) cachedPages.current.delete(oldestKey);
+        }
+        setFeedPage({ key: feedKey, page: current });
+        setError(undefined);
+      } catch (cause) {
+        if (controller.signal.aborted) return;
+        if (append) setMoreError(true);
+        else if (!current)
+          setError(
+            cause instanceof Error ? cause.message : 'Повторите попытку.',
+          );
+      } finally {
+        firstLoad = false;
+        inFlight = false;
+        if (!controller.signal.aborted) {
+          setLoading(false);
+          setLoadingMore(false);
+        }
+      }
+    }
+
+    nextPageRequest.current = () => void loadPage(true);
+    const refreshVisible = () => {
+      if (document.visibilityState === 'visible') void loadPage();
+    };
+    void loadPage();
     const timer = window.setInterval(refreshVisible, 30_000);
     document.addEventListener('visibilitychange', refreshVisible);
     return () => {
@@ -459,20 +510,27 @@ export function Feed() {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', refreshVisible);
     };
-  }, [
-    apiFetch,
-    sort,
-    topicId,
-    selectedTopicName,
-    revision,
-    restoringTopic,
-    syncUnread,
-  ]);
+  }, [apiFetch, feedKey, hotOnly, revision, restoringTopic, sort, topicId]);
 
-  const topicCounts = new Map<string, number>();
-  for (const event of allEvents ?? [])
-    for (const name of event.topics)
-      topicCounts.set(name, (topicCounts.get(name) ?? 0) + 1);
+  const currentPage =
+    feedPage?.key === feedKey
+      ? feedPage.page
+      : cachedPages.current.get(feedKey);
+  const hasNextPage = !!currentPage?.nextCursor;
+  useEffect(() => {
+    const marker = nextPageMarker.current;
+    if (!marker || !hasNextPage || loadingMore || moreError) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) nextPageRequest.current();
+      },
+      { rootMargin: '400px' },
+    );
+    observer.observe(marker);
+    return () => observer.disconnect();
+  }, [feedKey, hasNextPage, loadingMore, moreError, currentPage]);
+
+  const topicCounts = new Map(Object.entries(sidebar?.counts ?? {}));
   const refresh = () => setRevision((value) => value + 1);
   const topicSortRank = (topic: Topic) => {
     switch (topicSort) {
@@ -492,39 +550,11 @@ export function Feed() {
         topicSortRank(b) - topicSortRank(a) ||
         Date.parse(a.createdAt) - Date.parse(b.createdAt),
     );
-  const hasLoadedSelection =
-    loadedFeed.current !== undefined && loadedFeed.current.topicId === topicId;
-  const cachedEvents = hasLoadedSelection
-    ? undefined
-    : allEvents?.filter(
-        (event) =>
-          topicId === undefined ||
-          (selectedTopicName !== undefined &&
-            event.topics.includes(selectedTopicName)),
-      );
-  const eventSortValue = (event: FeedEvent) => {
-    if (sort === 'articleCount') return event.articles.length;
-    if (sort === 'publishedAt') {
-      return Math.max(
-        Number.MIN_SAFE_INTEGER,
-        ...event.articles.map(({ publishedAt }) =>
-          publishedAt ? Date.parse(publishedAt) : Number.MIN_SAFE_INTEGER,
-        ),
-      );
-    }
-    return Date.parse(event.lastMaterialUpdateAt);
-  };
-  const displayEvents =
-    cachedEvents?.sort((a, b) => eventSortValue(b) - eventSortValue(a)) ??
-    (hasLoadedSelection ? events : []);
-  const visibleEvents = hotOnly
-    ? displayEvents.filter(isHotEvent)
-    : displayEvents;
-  const showSkeleton =
-    (loading || !hasLoadedSelection) && !error && !cachedEvents?.length;
+  const visibleEvents = currentPage?.events ?? [];
+  const showSkeleton = !currentPage && !error;
   const selectTopic = (nextTopicId: string | undefined) => {
     if (nextTopicId === topicId) return;
-    if (!error && (hasLoadedSelection || cachedEvents?.length)) {
+    if (!error && currentPage) {
       const pending = pendingNewEvents.current.get(selectedTopicName);
       for (const { id } of visibleEvents) pending?.delete(id);
       syncUnread();
@@ -614,7 +644,7 @@ export function Feed() {
                 icon: <AppstoreOutlined />,
                 label: (
                   <span className="topic-menu-item">
-                    Все события <span>{allEvents?.length ?? 0}</span>
+                    Все события <span>{sidebar?.total ?? 0}</span>
                   </span>
                 ),
               },
@@ -716,7 +746,7 @@ export function Feed() {
                 ? 'Загрузка событий…'
                 : error
                   ? ''
-                  : `Событий: ${visibleEvents.length}`}
+                  : `Загружено событий: ${visibleEvents.length}`}
             </Typography.Text>
             <div className="feed-controls">
               <label className="hot-filter">
@@ -798,14 +828,22 @@ export function Feed() {
                   key={event.id}
                   event={event}
                   isNew={
-                    hasLoadedSelection
-                      ? newEventIds.has(event.id)
-                      : pendingNewEvents.current
-                          .get(selectedTopicName)
-                          ?.has(event.id) === true
+                    pendingNewEvents.current
+                      .get(selectedTopicName)
+                      ?.has(event.id) === true
                   }
                 />
               ))
+            )}
+            {hasNextPage && (
+              <div ref={nextPageMarker}>
+                <Button
+                  onClick={() => nextPageRequest.current()}
+                  loading={loadingMore}
+                >
+                  {moreError ? 'Повторить загрузку' : 'Загрузить ещё'}
+                </Button>
+              </div>
             )}
           </section>
         </div>
