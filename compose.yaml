@@ -1,21 +1,113 @@
 name: ai-news-digest
 
+x-backend: &backend
+  image: ai-news-digest-backend:local
+  build:
+    context: .
+    target: backend
+  init: true
+  restart: unless-stopped
+  environment:
+    NODE_ENV: production
+    PORT: '3000'
+    DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-ai_news_digest}
+    AUTH_MODE: auth0
+    AUTH0_DOMAIN: ${AUTH0_DOMAIN:-}
+    AUTH0_AUDIENCE: ${AUTH0_AUDIENCE:-}
+    TOPIC_GENERATOR_MODE: routerai
+    ROUTERAI_API_KEY: ${ROUTERAI_API_KEY:-}
+    ROUTERAI_MODEL: ${ROUTERAI_MODEL:-deepseek/deepseek-v4.1-flash-1017}
+    ROUTERAI_EMBEDDING_MODEL: ${ROUTERAI_EMBEDDING_MODEL:-qwen/qwen3-embedding-8b}
+    ARTICLE_BROWSER_ENABLED: 'false'
+    ROUTERAI_TIMEOUT_MS: ${ROUTERAI_TIMEOUT_MS:-60000}
+    SEARCH_SOURCE: ${SEARCH_SOURCE:-google_news_rss}
+    SEARCH_SOURCE_PARAMS:
+    ARTICLE_MIN_WORDS: ${ARTICLE_MIN_WORDS:-200}
+    ARTICLE_HTTP_TIMEOUT_MS: ${ARTICLE_HTTP_TIMEOUT_MS:-20000}
+    ARTICLE_BROWSER_TIMEOUT_MS: ${ARTICLE_BROWSER_TIMEOUT_MS:-30000}
+    ARTICLE_RENDER_TIMEOUT_MS: ${ARTICLE_RENDER_TIMEOUT_MS:-10000}
+    GOOGLE_NEWS_TIMEOUT_MS: ${GOOGLE_NEWS_TIMEOUT_MS:-15000}
+    GOOGLE_NEWS_DELAY_MS: ${GOOGLE_NEWS_DELAY_MS:-1000}
+    RSS_TIMEOUT_MS: ${RSS_TIMEOUT_MS:-15000}
+    RSS_ARTICLE_MAX_AGE_HOURS: ${RSS_ARTICLE_MAX_AGE_HOURS:-24}
+    GOOGLE_NEWS_RSS_URL: ${GOOGLE_NEWS_RSS_URL:-https://news.google.com/rss/search}
+    RSS_POLL_INTERVAL_MS: ${RSS_POLL_INTERVAL_MS:-3600000}
+    RSS_WORKER_BATCH_SIZE: ${RSS_WORKER_BATCH_SIZE:-5}
+    RSS_WORKER_CYCLE_MS: ${RSS_WORKER_CYCLE_MS:-5000}
+    RSS_SOURCE_MIN_INTERVAL_MS: ${RSS_SOURCE_MIN_INTERVAL_MS:-1000}
+    RSS_RETRY_BASE_MS: ${RSS_RETRY_BASE_MS:-60000}
+    RSS_RETRY_MAX_MS: ${RSS_RETRY_MAX_MS:-3600000}
+    ARTICLE_WORKER_CONCURRENCY: ${ARTICLE_WORKER_CONCURRENCY:-2}
+    ARTICLE_WORKER_CYCLE_MS: ${ARTICLE_WORKER_CYCLE_MS:-5000}
+    ARTICLE_PROCESSING_LEASE_MS: ${ARTICLE_PROCESSING_LEASE_MS:-300000}
+    ARTICLE_LLM_MAX_CHARS: ${ARTICLE_LLM_MAX_CHARS:-100000}
+
 services:
-  postgres:
+  db:
     image: pgvector/pgvector:pg17
-    ports:
-      - '127.0.0.1:5433:5432'
+    restart: unless-stopped
     environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-      POSTGRES_DB: ai_news_digest
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-ai_news_digest}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U postgres -d ai_news_digest']
+      test:
+        ['CMD-SHELL', 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
       interval: 5s
       timeout: 5s
       retries: 10
 
+  api:
+    <<: *backend
+    command: ['sh', '-ec', 'node scripts/migrate.cjs && exec node dist/main.js']
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3000/').then(r => { if (!r.ok) process.exitCode = 1 }).catch(() => { process.exitCode = 1 })",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  worker:
+    <<: *backend
+    command: ['node', 'dist/rss-worker.js']
+    depends_on:
+      api:
+        condition: service_healthy
+    stop_grace_period: 90s
+
+  web:
+    build:
+      context: .
+      target: web
+      args:
+        VITE_AUTH0_DOMAIN: ${AUTH0_DOMAIN:-}
+        VITE_AUTH0_CLIENT_ID: ${AUTH0_CLIENT_ID:-}
+        VITE_AUTH0_AUDIENCE: ${AUTH0_AUDIENCE:-}
+    restart: unless-stopped
+    environment:
+      WEB_ADDRESS: ${WEB_ADDRESS:-:80}
+    ports:
+      - '${WEB_BIND_ADDRESS:-0.0.0.0}:${WEB_HTTP_PORT:-80}:80'
+      - '${WEB_BIND_ADDRESS:-0.0.0.0}:${WEB_HTTPS_PORT:-443}:443'
+    depends_on:
+      api:
+        condition: service_healthy
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+
 volumes:
   postgres_data:
+  caddy_data:
+  caddy_config:
