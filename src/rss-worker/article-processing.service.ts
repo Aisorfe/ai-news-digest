@@ -21,7 +21,7 @@ export class ArticleProcessingService implements BeforeApplicationShutdown {
   private readonly logger = new Logger(ArticleProcessingService.name);
   private readonly settings;
   private readonly abort = new AbortController();
-  private cycle?: Promise<void>;
+  private cycle?: Promise<boolean>;
   private loop?: Promise<void>;
   private eventClassificationTail = Promise.resolve();
   private lastIdleLogAt = 0;
@@ -43,10 +43,16 @@ export class ArticleProcessingService implements BeforeApplicationShutdown {
     return this.loop;
   }
 
-  runOnce(): Promise<void> {
-    this.cycle ??= this.processBatch().finally(() => {
-      this.cycle = undefined;
-    });
+  runOnce(): Promise<boolean> {
+    return this.runCycle(false);
+  }
+
+  private runCycle(refill: boolean): Promise<boolean> {
+    this.cycle ??= (refill ? this.processPool() : this.processBatch()).finally(
+      () => {
+        this.cycle = undefined;
+      },
+    );
     return this.cycle;
   }
 
@@ -59,7 +65,7 @@ export class ArticleProcessingService implements BeforeApplicationShutdown {
     });
     while (!this.abort.signal.aborted) {
       try {
-        await this.runOnce();
+        if (await this.runCycle(true)) continue;
       } catch (error) {
         this.logger.error({
           event: 'article_cycle_failed',
@@ -67,35 +73,82 @@ export class ArticleProcessingService implements BeforeApplicationShutdown {
         });
       }
       if (!this.abort.signal.aborted) {
-        await delay(this.settings.ARTICLE_WORKER_CYCLE_MS, undefined, {
-          signal: this.abort.signal,
-        }).catch(() => undefined);
+        await this.waitForWork();
       }
     }
   }
 
+  private waitForWork() {
+    return delay(this.settings.ARTICLE_WORKER_CYCLE_MS, undefined, {
+      signal: this.abort.signal,
+    }).catch(() => undefined);
+  }
+
+  private async processPool() {
+    const active = new Set<Promise<void>>();
+    try {
+      while (!this.abort.signal.aborted) {
+        const available =
+          this.settings.ARTICLE_WORKER_CONCURRENCY - active.size;
+        if (available === 0) {
+          await Promise.race(active);
+          continue;
+        }
+
+        const claimed = await this.claim(available, active.size === 0);
+        if (!claimed.length) {
+          if (!active.size) return false;
+          await this.waitForWork();
+          continue;
+        }
+        for (const article of claimed) {
+          const task = this.process(article)
+            .catch((error: unknown) => {
+              this.logger.error({
+                event: 'article_cycle_failed',
+                articleId: article.id,
+                error: errorMessage(error),
+              });
+              return this.waitForWork();
+            })
+            .finally(() => active.delete(task));
+          active.add(task);
+        }
+      }
+      return false;
+    } finally {
+      await Promise.all(active);
+    }
+  }
+
   private async processBatch() {
-    if (this.abort.signal.aborted) return;
+    if (this.abort.signal.aborted) return false;
+    const claimed = await this.claim(this.settings.ARTICLE_WORKER_CONCURRENCY);
+    await Promise.all(claimed.map((article) => this.process(article)));
+    return claimed.length > 0;
+  }
+
+  private async claim(limit: number, reportIdle = true) {
     const claimed = await this.repository.claim(
-      this.settings.ARTICLE_WORKER_CONCURRENCY,
+      limit,
       this.settings.ARTICLE_PROCESSING_LEASE_MS,
     );
     if (!claimed.length) {
-      if (Date.now() - this.lastIdleLogAt >= 60000) {
+      if (reportIdle && Date.now() - this.lastIdleLogAt >= 60000) {
         this.logger.log({
           event: 'article_idle',
           nextCheckInMs: this.settings.ARTICLE_WORKER_CYCLE_MS,
         });
         this.lastIdleLogAt = Date.now();
       }
-      return;
+      return claimed;
     }
     this.lastIdleLogAt = 0;
     this.logger.log({
       event: 'article_batch_started',
       articles: claimed.length,
     });
-    await Promise.all(claimed.map((article) => this.process(article)));
+    return claimed;
   }
 
   private async process(article: ClaimedArticle) {

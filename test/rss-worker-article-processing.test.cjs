@@ -40,6 +40,50 @@ test('repository normalizes raw PostgreSQL publication timestamp strings', async
   assert.equal(claimed.publishedAt.toISOString(), '2026-11-30T20:00:00.000Z');
 });
 
+test(
+  'article pool refills a free slot while other articles are still running',
+  { timeout: 2000 },
+  async () => {
+    const queue = ['a', 'b', 'c'].map(article);
+    const releases = new Map();
+    const service = new ArticleProcessingService(
+      new ConfigService({ ARTICLE_WORKER_CONCURRENCY: 2 }),
+      {
+        async claim(limit) {
+          return queue.splice(0, limit);
+        },
+        async finishWithoutText() {
+          return true;
+        },
+      },
+      {
+        async fetchArticle(url) {
+          const id = url.split('/').at(-1);
+          await new Promise((resolve) => releases.set(id, resolve));
+          return {
+            articleTextPresent: false,
+            classification: 'insufficient_text',
+            evidence: [],
+          };
+        },
+      },
+    );
+    const running = service.run();
+    const tick = () => new Promise((resolve) => setImmediate(resolve));
+    try {
+      await tick();
+      assert.deepEqual([...releases.keys()], ['a', 'b']);
+      releases.get('a')();
+      await tick();
+      assert.ok(releases.has('c'), 'c should start while b is still blocked');
+    } finally {
+      for (const release of releases.values()) release();
+      await service.beforeApplicationShutdown();
+      await running;
+    }
+  },
+);
+
 test('article cycle claims at most the configured concurrency and processes in parallel', async () => {
   let active = 0;
   let maximum = 0;

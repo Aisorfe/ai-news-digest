@@ -15,6 +15,7 @@
     "worker:rss": "node dist/rss-worker.js",
     "worker:rss:dev": "nest start --entryFile rss-worker --watch",
     "logs:clean": "node scripts/clean-rss-logs.cjs",
+    "topic:rank-articles": "node scripts/rank-topic-articles.cjs",
     "test:rss-worker": "pnpm build && node --test test/rss-worker*.test.cjs",
     "typecheck": "tsc --noEmit && tsc --noEmit --project tsconfig.drizzle.json",
     "test": "pnpm build && node --test test/*.test.cjs",
