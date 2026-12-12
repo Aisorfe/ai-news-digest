@@ -1,4 +1,4 @@
-import { Alert, Modal, Skeleton } from 'antd';
+import { Dialog } from './dialog';
 import { useEffect, useState } from 'react';
 import type { ApiFetch } from './api';
 
@@ -72,11 +72,13 @@ export function WorkerStatusModal({
   }, [apiFetch]);
 
   return (
-    <Modal open title="Диагностика воркера" onCancel={onClose} footer={null}>
+    <Dialog title="Диагностика воркера" onClose={onClose}>
       {error && (
-        <Alert type="error" title="Не удалось загрузить состояние воркера" />
+        <p className="ui-error" role="alert">
+          Не удалось загрузить состояние воркера
+        </p>
       )}
-      {!error && !status && <Skeleton active />}
+      {!error && !status && <p role="status">Загрузка…</p>}
       {status && (
         <pre
           style={{
@@ -96,6 +98,6 @@ export function WorkerStatusModal({
           <code>{highlightJson(status)}</code>
         </pre>
       )}
-    </Modal>
+    </Dialog>
   );
 }

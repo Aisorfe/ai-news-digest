@@ -1,4 +1,4 @@
-import { Alert, Modal } from 'antd';
+import { Dialog } from './dialog';
 import { useState } from 'react';
 import type { Topic } from './api';
 import { useSession } from './session';
@@ -42,24 +42,26 @@ export function DeleteTopicModal({
   }
 
   return (
-    <Modal
-      open
-      title="Удалить тему?"
-      okText="Удалить"
-      cancelText="Отмена"
-      okButtonProps={{ danger: true }}
-      cancelButtonProps={{ disabled: deleting }}
-      confirmLoading={deleting}
-      closable={!deleting}
-      keyboard={!deleting}
-      mask={{ closable: !deleting }}
-      onOk={() => void remove()}
-      onCancel={() => {
-        if (!deleting) onClose();
-      }}
-    >
+    <Dialog title="Удалить тему?" busy={deleting} onClose={onClose}>
       <p>Тема «{topic.text}» исчезнет из вашего списка и ленты.</p>
-      {error && <Alert type="error" showIcon title={error} />}
-    </Modal>
+      {error && (
+        <p className="ui-error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="dialog-actions">
+        <button type="button" disabled={deleting} onClick={onClose}>
+          Отмена
+        </button>
+        <button
+          type="button"
+          className="danger-button"
+          disabled={deleting}
+          onClick={() => void remove()}
+        >
+          {deleting ? 'Удаляем…' : 'Удалить'}
+        </button>
+      </div>
+    </Dialog>
   );
 }

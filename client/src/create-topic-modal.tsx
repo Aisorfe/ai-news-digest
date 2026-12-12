@@ -1,25 +1,20 @@
-import { Alert, Form, Input, Modal } from 'antd';
+import { Dialog } from './dialog';
 import { useState } from 'react';
 import type { Topic } from './api';
 import { useSession } from './session';
 
-type TopicInput = { text: string };
-
 export function CreateTopicModal({
-  open,
   onClose,
   onCreated,
 }: {
-  open: boolean;
   onClose: () => void;
   onCreated: (topic: Topic) => void;
 }) {
   const { apiFetch } = useSession();
-  const [form] = Form.useForm<TopicInput>();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
 
-  async function submit({ text }: TopicInput) {
+  async function submit(text: string) {
     if (saving) return;
     setSaving(true);
     setError(undefined);
@@ -60,42 +55,35 @@ export function CreateTopicModal({
   }
 
   return (
-    <Modal
-      title="Новая тема"
-      open={open}
-      destroyOnHidden
-      okText="Добавить тему"
-      cancelText="Отмена"
-      confirmLoading={saving}
-      closable={!saving}
-      keyboard={!saving}
-      mask={{ closable: !saving }}
-      cancelButtonProps={{ disabled: saving }}
-      onOk={() => form.submit()}
-      onCancel={() => {
-        if (saving) return;
-        setError(undefined);
-        onClose();
-      }}
-    >
-      <Form
-        form={form}
-        layout="vertical"
-        preserve={false}
-        disabled={saving}
-        onFinish={submit}
+    <Dialog title="Новая тема" busy={saving} onClose={onClose}>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          const text = String(
+            new FormData(event.currentTarget).get('text') ?? '',
+          ).trim();
+          if (text) void submit(text);
+          else setError('Опишите тему.');
+        }}
       >
-        <Form.Item
-          name="text"
-          label="Что отслеживать?"
-          rules={[
-            { required: true, whitespace: true, message: 'Опишите тему.' },
-          ]}
-        >
-          <Input.TextArea autoFocus rows={3} />
-        </Form.Item>
-        {error && <Alert type="error" showIcon title={error} />}
-      </Form>
-    </Modal>
+        <label className="dialog-field">
+          Что отслеживать?
+          <textarea name="text" autoFocus required rows={3} disabled={saving} />
+        </label>
+        {error && (
+          <p className="ui-error" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="dialog-actions">
+          <button type="button" onClick={onClose} disabled={saving}>
+            Отмена
+          </button>
+          <button className="primary-button" disabled={saving}>
+            {saving ? 'Добавляем…' : 'Добавить тему'}
+          </button>
+        </div>
+      </form>
+    </Dialog>
   );
 }

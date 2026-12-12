@@ -1,5 +1,4 @@
 import { Auth0Provider, useAuth0 } from '@auth0/auth0-react';
-import { Alert, Button, Card, Space, Spin, Typography } from 'antd';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { createApiFetch } from './api';
 import { SessionContext } from './session';
@@ -14,10 +13,10 @@ const mockSession = {
 function AuthScreen({ children }: { children: ReactNode }) {
   return (
     <main className="auth-screen">
-      <Card className="auth-card">
-        <Typography.Title level={1}>AI News Digest</Typography.Title>
+      <section className="auth-card">
+        <h1>AI News Digest</h1>
         {children}
-      </Card>
+      </section>
     </main>
   );
 }
@@ -72,7 +71,7 @@ function Auth0Feed() {
   if (isLoading)
     return (
       <AuthScreen>
-        <Spin aria-label="Загрузка" />
+        <p role="status">Загрузка…</p>
       </AuthScreen>
     );
   if (!isAuthenticated) {
@@ -88,21 +87,20 @@ function Auth0Feed() {
     };
     return (
       <AuthScreen>
-        <Space orientation="vertical" align="start">
+        <div className="auth-options">
           {(error || loginError) && (
-            <Alert
-              type="error"
-              title="Не удалось войти через Auth0."
-              description={loginError ?? error?.message}
-            />
+            <div className="ui-error" role="alert">
+              <strong>Не удалось войти через Auth0.</strong>
+              <div>{loginError ?? error?.message}</div>
+            </div>
           )}
-          <Space wrap>
-            <Button type="primary" onClick={() => signIn(false)}>
+          <div className="auth-actions">
+            <button className="primary-button" onClick={() => signIn(false)}>
               Войти
-            </Button>
-            <Button onClick={() => signIn(true)}>Зарегистрироваться</Button>
-          </Space>
-        </Space>
+            </button>
+            <button onClick={() => signIn(true)}>Зарегистрироваться</button>
+          </div>
+        </div>
       </AuthScreen>
     );
   }
@@ -110,23 +108,22 @@ function Auth0Feed() {
     return (
       <AuthScreen>
         {profileError ? (
-          <Space orientation="vertical" align="start">
-            <Alert
-              type="error"
-              title="Не удалось загрузить профиль."
-              description={profileError}
-            />
-            <Space>
-              <Button
+          <div className="auth-options">
+            <div className="ui-error" role="alert">
+              <strong>Не удалось загрузить профиль.</strong>
+              <div>{profileError}</div>
+            </div>
+            <div className="auth-actions">
+              <button
                 onClick={() => setProfileAttempt((attempt) => attempt + 1)}
               >
                 Повторить
-              </Button>
-              <Button onClick={() => void signOut()}>Выйти</Button>
-            </Space>
-          </Space>
+              </button>
+              <button onClick={() => void signOut()}>Выйти</button>
+            </div>
+          </div>
         ) : (
-          <Spin aria-label="Загрузка профиля" />
+          <p role="status">Загрузка профиля…</p>
         )}
       </AuthScreen>
     );
@@ -164,7 +161,7 @@ export function AuthenticatedApp() {
   if (mode !== 'auth0' || !domain || !clientId || !audience) {
     return (
       <AuthScreen>
-        <Alert type="info" title="Вход не настроен." />
+        <p>Вход не настроен.</p>
       </AuthScreen>
     );
   }

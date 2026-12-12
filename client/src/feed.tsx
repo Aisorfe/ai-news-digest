@@ -1,42 +1,11 @@
-import {
-  AppstoreOutlined,
-  BellOutlined,
-  BugOutlined,
-  CalendarOutlined,
-  DeleteOutlined,
-  FileTextOutlined,
-  LogoutOutlined,
-  PlusOutlined,
-  ReloadOutlined,
-  SearchOutlined,
-  SortDescendingOutlined,
-  TagsOutlined,
-} from '@ant-design/icons';
-import {
-  Alert,
-  Avatar,
-  Button,
-  Card,
-  Collapse,
-  Dropdown,
-  Empty,
-  Input,
-  Layout,
-  Menu,
-  Select,
-  Skeleton,
-  Switch,
-  Tag,
-  Tooltip,
-  Typography,
-} from 'antd';
+import { UiIcon } from './ui-icon';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ApiFetch, Topic } from './api';
 import { useSession } from './session';
 import { CreateTopicModal } from './create-topic-modal';
 import { DeleteTopicModal } from './delete-topic-modal';
 import { WorkerStatusModal } from './worker-status-modal';
-
+import { EventHeading } from './event-heading';
 type Sort = 'updated' | 'publishedAt' | 'articleCount';
 type TopicSort = 'created' | 'events' | 'unread';
 
@@ -156,92 +125,75 @@ function EventCard({ event, isNew }: { event: FeedEvent; isNew: boolean }) {
   const eventDate = publication ?? Date.parse(event.lastMaterialUpdateAt);
 
   return (
-    <article>
-      <Card className={isNew ? 'event-card event-card-new' : 'event-card'}>
-        <div className="event-meta">
-          <div className="event-topics">
-            {isHotEvent(event) && (
-              <span
-                role="img"
-                aria-label="Горячее событие"
-                title="Больше трёх статей"
-              >
-                🔥
-              </span>
-            )}
-            {isNew && <Tag className="new-event-tag">Новое</Tag>}
-            {event.topics.map((topic) => (
-              <Tag key={topic}>{topic}</Tag>
-            ))}
-          </div>
-          <time dateTime={new Date(eventDate).toISOString()}>
-            {dateFormat.format(eventDate)}
-          </time>
-        </div>
-        <Typography.Title className="event-title" level={2}>
-          {event.summaryShort?.trim() || event.title}
-        </Typography.Title>
-        {event.summaryStandard?.trim() && (
-          <>
-            <Button
-              type="link"
-              size="small"
-              className="event-details-toggle"
-              aria-expanded={detailsOpen}
-              aria-controls={detailsId}
-              onClick={() => setDetailsOpen((open) => !open)}
+    <article className={isNew ? 'event-card event-card-new' : 'event-card'}>
+      <div className="event-meta">
+        <div className="event-topics">
+          {isHotEvent(event) && (
+            <span
+              role="img"
+              aria-label="Горячее событие"
+              title="Пять статей или больше"
             >
-              {detailsOpen ? 'Скрыть детали' : 'Показать детали'}
-            </Button>
-            <div id={detailsId} hidden={!detailsOpen}>
-              <Typography.Paragraph className="event-summary">
-                {event.summaryStandard}
-              </Typography.Paragraph>
-            </div>
-          </>
-        )}
-        {event.articles.length > 0 && (
-          <Collapse
-            className="event-sources"
-            ghost
-            items={[
-              {
-                key: 'sources',
-                label: (
-                  <span className="sources-label">
-                    <FileTextOutlined />{' '}
-                    {articleCountLabel(event.articles.length)}
-                  </span>
-                ),
-                children: (
-                  <ul className="source-list">
-                    {event.articles.map((article) => (
-                      <li key={article.id}>
-                        <Typography.Link
-                          href={article.canonicalUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                        >
-                          {article.title}
-                        </Typography.Link>
-                        <Typography.Text type="secondary">
-                          {[
-                            article.publisher,
-                            article.publishedAt &&
-                              dateFormat.format(new Date(article.publishedAt)),
-                          ]
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </Typography.Text>
-                      </li>
-                    ))}
-                  </ul>
-                ),
-              },
-            ]}
-          />
-        )}
-      </Card>
+              🔥
+            </span>
+          )}
+          {isNew && <span className="event-tag new-event-tag">Новое</span>}
+          {event.topics.map((topic) => (
+            <span className="event-tag" key={topic}>
+              {topic}
+            </span>
+          ))}
+        </div>
+        <time dateTime={new Date(eventDate).toISOString()}>
+          {dateFormat.format(eventDate)}
+        </time>
+      </div>
+      <EventHeading title={event.summaryShort?.trim() || event.title} />
+      {event.summaryStandard?.trim() && (
+        <>
+          <button
+            type="button"
+            className="event-details-toggle"
+            aria-expanded={detailsOpen}
+            aria-controls={detailsId}
+            onClick={() => setDetailsOpen((open) => !open)}
+          >
+            {detailsOpen ? 'Скрыть детали' : 'Показать детали'}
+          </button>
+          <div id={detailsId} hidden={!detailsOpen}>
+            <p className="event-summary">{event.summaryStandard}</p>
+          </div>
+        </>
+      )}
+      {event.articles.length > 0 && (
+        <details className="event-sources">
+          <summary className="sources-label">
+            {articleCountLabel(event.articles.length)}
+          </summary>
+          <ul className="source-list">
+            {event.articles.map((article) => (
+              <li key={article.id}>
+                <a
+                  href={article.canonicalUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  {article.title}
+                </a>
+                <span className="muted">
+                  {[
+                    article.publisher,
+                    article.publishedAt &&
+                      dateFormat.format(new Date(article.publishedAt)),
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
     </article>
   );
 }
@@ -564,7 +516,7 @@ export function Feed() {
   };
 
   return (
-    <Layout className="feed-shell">
+    <div className="feed-shell">
       <aside className="feed-sidebar">
         <div className="feed-brand">
           <img className="brand-icon" src="/favicon.svg" alt="" />
@@ -574,163 +526,136 @@ export function Feed() {
           <div className="sidebar-heading">
             <div className="sidebar-topic-label">
               <span>Темы ({topics.length})</span>
-              <Tooltip title="Новая тема">
-                <Button
-                  type="text"
-                  size="small"
-                  className="add-topic-button"
-                  icon={<PlusOutlined />}
-                  aria-label="Новая тема"
-                  onClick={() => setNewTopicOpen(true)}
-                />
-              </Tooltip>
+              <button
+                className="icon-button"
+                title="Новая тема"
+                aria-label="Новая тема"
+                onClick={() => setNewTopicOpen(true)}
+              >
+                <UiIcon name="add" />
+              </button>
             </div>
             <div
               className="topic-sort"
               role="group"
               aria-label="Сортировка тем"
             >
-              <Tooltip title="По дате создания">
-                <Button
-                  type="text"
-                  size="small"
-                  icon={<CalendarOutlined />}
-                  aria-label="По дате создания"
-                  aria-pressed={topicSort === 'created'}
-                  onClick={() => setTopicSort('created')}
-                />
-              </Tooltip>
-              <Tooltip title="По количеству событий">
-                <Button
-                  type="text"
-                  size="small"
-                  icon={<SortDescendingOutlined />}
-                  aria-label="По количеству событий"
-                  aria-pressed={topicSort === 'events'}
-                  onClick={() => setTopicSort('events')}
-                />
-              </Tooltip>
-              <Tooltip title="С новыми событиями сначала">
-                <Button
-                  type="text"
-                  size="small"
-                  icon={<BellOutlined />}
-                  aria-label="С новыми событиями сначала"
-                  aria-pressed={topicSort === 'unread'}
-                  onClick={() => setTopicSort('unread')}
-                />
-              </Tooltip>
+              {(
+                [
+                  ['created', 'calendar', 'По дате создания'],
+                  ['events', 'sort', 'По количеству событий'],
+                  ['unread', 'bell', 'С новыми событиями сначала'],
+                ] as const
+              ).map(([key, icon, label]) => (
+                <button
+                  key={key}
+                  className="icon-button"
+                  title={label}
+                  aria-label={label}
+                  aria-pressed={topicSort === key}
+                  onClick={() => setTopicSort(key)}
+                >
+                  <UiIcon name={icon} />
+                </button>
+              ))}
             </div>
           </div>
           <div className="sidebar-topic-search">
-            <Input
-              allowClear
-              size="small"
-              prefix={<SearchOutlined />}
+            <input
+              type="search"
               placeholder="Поиск по темам"
               aria-label="Поиск по темам"
               value={topicSearch}
               onChange={(event) => setTopicSearch(event.target.value)}
             />
+            {topicSearch && (
+              <button
+                className="icon-button"
+                aria-label="Очистить поиск"
+                onClick={() => setTopicSearch('')}
+              >
+                <UiIcon name="close" />
+              </button>
+            )}
           </div>
-          <Menu
-            mode="inline"
-            theme="dark"
-            selectedKeys={[topicId === undefined ? 'all' : topicId]}
-            onClick={({ key }) => selectTopic(key === 'all' ? undefined : key)}
-            items={[
-              {
-                key: 'all',
-                icon: <AppstoreOutlined />,
-                label: (
-                  <span className="topic-menu-item">
-                    Все события <span>{sidebar?.total ?? 0}</span>
+          <div className="topic-list">
+            <button
+              className="topic-row"
+              aria-current={topicId === undefined ? 'true' : undefined}
+              onClick={() => selectTopic(undefined)}
+            >
+              <span className="topic-menu-item">
+                Все события <span>{sidebar?.total ?? 0}</span>
+              </span>
+            </button>
+            {sortedTopics.map(({ id, text }) => (
+              <button
+                key={id}
+                className="topic-row"
+                aria-current={topicId === id ? 'true' : undefined}
+                onClick={() => selectTopic(id)}
+              >
+                {unreadTopics.has(text) && (
+                  <span
+                    className="topic-unread-dot"
+                    role="img"
+                    aria-label="Есть новые события"
+                    title="Есть новые события"
+                  />
+                )}
+                <span className="topic-menu-item">
+                  <span className="topic-name" title={text}>
+                    {text}
                   </span>
-                ),
-              },
-              ...sortedTopics.map(({ id, text }) => ({
-                key: id,
-                icon: (
-                  <span className="topic-menu-icon">
-                    {unreadTopics.has(text) && (
-                      <span
-                        className="topic-unread-dot"
-                        role="img"
-                        aria-label="Есть новые события"
-                        title="Есть новые события"
-                      />
-                    )}
-                    <TagsOutlined />
+                  <span className="topic-status">
+                    {topicCounts.get(text) ?? 0}
                   </span>
-                ),
-                label: (
-                  <span className="topic-menu-item">
-                    <span className="topic-name" title={text}>
-                      {text}
-                    </span>
-                    <span className="topic-status">
-                      {topicCounts.get(text) ?? 0}
-                    </span>
-                  </span>
-                ),
-              })),
-            ]}
-          />
+                </span>
+              </button>
+            ))}
+          </div>
           {!topicsError && topicSearchQuery && sortedTopics.length === 0 && (
             <div className="sidebar-topic-search-empty">Темы не найдены</div>
           )}
           {topicsError && (
-            <Alert
-              type="error"
-              title="Не удалось загрузить темы"
-              action={
-                <Button size="small" onClick={refresh}>
-                  Повторить
-                </Button>
-              }
-            />
+            <div className="ui-error" role="alert">
+              Не удалось загрузить темы{' '}
+              <button onClick={refresh}>Повторить</button>
+            </div>
           )}
         </nav>
       </aside>
 
-      <Layout.Content className="feed-content">
+      <main className="feed-content">
         <div className="feed-inner">
           <header className="feed-header">
-            <Typography.Title className="feed-title">
+            <h1 className="feed-title">
               {selectedTopic?.text ?? 'Все события'}
-            </Typography.Title>
+            </h1>
             <div className="feed-user">
-              <Tooltip title="Диагностика воркера">
-                <Button
-                  type="text"
-                  icon={<BugOutlined />}
-                  aria-label="Диагностика воркера"
-                  onClick={() => setWorkerStatusOpen(true)}
-                />
-              </Tooltip>
-              <Dropdown
-                trigger={['click']}
-                placement="bottomRight"
-                menu={{
-                  items: [
-                    { key: 'logout', label: 'Выйти', icon: <LogoutOutlined /> },
-                  ],
-                  onClick: () => void logout?.(),
-                }}
-                disabled={!logout}
+              <button
+                className="icon-button"
+                title="Диагностика воркера"
+                aria-label="Диагностика воркера"
+                onClick={() => setWorkerStatusOpen(true)}
               >
-                <button
-                  type="button"
-                  className="feed-user-trigger"
-                  aria-haspopup={logout ? 'menu' : undefined}
-                  disabled={!logout}
-                >
-                  <Avatar size={32}>{name.slice(0, 1).toUpperCase()}</Avatar>
+                <UiIcon name="diagnostics" />
+              </button>
+              <details className="user-menu">
+                <summary className="feed-user-trigger" aria-label={name}>
+                  <span className="user-avatar">
+                    {name.slice(0, 1).toUpperCase()}
+                  </span>
                   <span className="feed-user-name" title={name}>
                     {name}
                   </span>
-                </button>
-              </Dropdown>
+                </summary>
+                {logout && (
+                  <button type="button" onClick={() => void logout()}>
+                    Выйти
+                  </button>
+                )}
+              </details>
             </div>
           </header>
           {workerStatusOpen && (
@@ -741,49 +666,49 @@ export function Feed() {
           )}
 
           <div className="feed-toolbar">
-            <Typography.Text type="secondary" aria-live="polite">
+            <span className="muted" aria-live="polite">
               {showSkeleton
                 ? 'Загрузка событий…'
                 : error
                   ? ''
                   : `Загружено событий: ${visibleEvents.length}`}
-            </Typography.Text>
+            </span>
             <div className="feed-controls">
               <label className="hot-filter">
-                <Switch
+                <input
+                  type="checkbox"
                   checked={hotOnly}
-                  onChange={setHotOnly}
-                  aria-label="Только горячие"
+                  onChange={(event) => setHotOnly(event.target.checked)}
                 />
                 <span>Только горячие</span>
               </label>
-              <Select<Sort>
+              <select
                 aria-label="Сортировка событий"
                 value={sort}
-                onChange={setSort}
-                popupMatchSelectWidth={false}
-                virtual={false}
-                options={[
-                  { value: 'updated', label: 'По обновлению' },
-                  { value: 'publishedAt', label: 'По дате публикации' },
-                  { value: 'articleCount', label: 'По числу статей' },
-                ]}
-              />
-              <Button
-                icon={<ReloadOutlined />}
-                aria-label="Обновить ленту"
+                onChange={(event) => setSort(event.target.value as Sort)}
+              >
+                <option value="updated">По обновлению</option>
+                <option value="publishedAt">По дате публикации</option>
+                <option value="articleCount">По числу статей</option>
+              </select>
+              <button
+                className="icon-button"
                 title="Обновить ленту"
+                aria-label="Обновить ленту"
                 onClick={refresh}
-                loading={loading}
-              />
+                disabled={loading}
+              >
+                <UiIcon name="refresh" />
+              </button>
               {selectedTopic && (
-                <Button
-                  danger
-                  icon={<DeleteOutlined />}
-                  aria-label="Удалить тему"
+                <button
+                  className="icon-button danger-button"
                   title="Удалить тему"
+                  aria-label="Удалить тему"
                   onClick={() => setTopicToDelete(selectedTopic)}
-                />
+                >
+                  <UiIcon name="delete" />
+                </button>
               )}
             </div>
           </div>
@@ -794,34 +719,23 @@ export function Feed() {
             className="event-list"
           >
             {showSkeleton ? (
-              <>
-                {[0, 1, 2].map((slot) => (
-                  <Card key={slot} className="event-card">
-                    <Skeleton active paragraph={{ rows: 2 }} />
-                  </Card>
-                ))}
-              </>
+              <div className="event-card" role="status">
+                Загрузка событий…
+              </div>
             ) : error ? (
-              <Alert
-                type="error"
-                showIcon
-                title="Не удалось загрузить ленту"
-                description={error}
-                action={<Button onClick={refresh}>Повторить</Button>}
-              />
+              <div className="ui-error" role="alert">
+                <strong>Не удалось загрузить ленту</strong>
+                <p>{error}</p>
+                <button onClick={refresh}>Повторить</button>
+              </div>
             ) : visibleEvents.length === 0 ? (
-              <Card className="event-card feed-empty">
-                <Empty
-                  image={Empty.PRESENTED_IMAGE_SIMPLE}
-                  description={
-                    hotOnly
-                      ? 'Горячих событий пока нет'
-                      : topicId === undefined
-                        ? 'В ленте пока нет событий'
-                        : 'По этой теме пока нет событий'
-                  }
-                />
-              </Card>
+              <div className="event-card feed-empty">
+                {hotOnly
+                  ? 'Горячих событий пока нет'
+                  : topicId === undefined
+                    ? 'В ленте пока нет событий'
+                    : 'По этой теме пока нет событий'}
+              </div>
             ) : (
               visibleEvents.map((event) => (
                 <EventCard
@@ -837,31 +751,32 @@ export function Feed() {
             )}
             {hasNextPage && (
               <div ref={nextPageMarker}>
-                <Button
+                <button
                   onClick={() => nextPageRequest.current()}
-                  loading={loadingMore}
+                  disabled={loadingMore}
                 >
                   {moreError ? 'Повторить загрузку' : 'Загрузить ещё'}
-                </Button>
+                </button>
               </div>
             )}
           </section>
         </div>
-      </Layout.Content>
-      <CreateTopicModal
-        open={newTopicOpen}
-        onClose={() => setNewTopicOpen(false)}
-        onCreated={(created) => {
-          setTopics((previous) =>
-            previous.some(({ id }) => id === created.id)
-              ? previous
-              : [...previous, created],
-          );
-          selectTopic(created.id);
-          setNewTopicOpen(false);
-          refresh();
-        }}
-      />
+      </main>
+      {newTopicOpen && (
+        <CreateTopicModal
+          onClose={() => setNewTopicOpen(false)}
+          onCreated={(created) => {
+            setTopics((previous) =>
+              previous.some(({ id }) => id === created.id)
+                ? previous
+                : [...previous, created],
+            );
+            selectTopic(created.id);
+            setNewTopicOpen(false);
+            refresh();
+          }}
+        />
+      )}
       {topicToDelete && (
         <DeleteTopicModal
           topic={topicToDelete}
@@ -876,6 +791,6 @@ export function Feed() {
           }}
         />
       )}
-    </Layout>
+    </div>
   );
 }
