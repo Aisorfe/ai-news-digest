@@ -491,6 +491,14 @@ a {
   height: 18px;
 }
 
+button.add-topic-button {
+  color: #22c55e;
+}
+
+button.add-topic-button:not(:disabled):hover {
+  color: #38d36d;
+}
+
 .icon-button.danger-button {
   color: #b3b3b3;
 }
@@ -501,9 +509,20 @@ a {
   background: #382527;
 }
 
-.primary-button {
-  background: #22c55e;
-  color: #102016;
+button.primary-button {
+  border-color: #22c55e;
+  background: transparent;
+  color: #22c55e;
+  font-weight: 600;
+}
+
+button.primary-button:not(:disabled):hover {
+  border-color: #38d36d;
+  color: #38d36d;
+}
+
+button.primary-button:disabled {
+  opacity: 0.65;
 }
 
 .danger-button,

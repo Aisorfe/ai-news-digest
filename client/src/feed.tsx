@@ -531,7 +531,7 @@ export function Feed() {
             <div className="sidebar-topic-label">
               <span>Темы ({topics.length})</span>
               <button
-                className="icon-button"
+                className="icon-button add-topic-button"
                 title="Новая тема"
                 aria-label="Новая тема"
                 onClick={() => setNewTopicOpen(true)}
