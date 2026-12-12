@@ -18,12 +18,16 @@ export function readRssWorkerConfig(config: Record<string, unknown>) {
   if (typeof feedUrl !== 'string')
     throw new Error('GOOGLE_NEWS_RSS_URL must be an HTTP(S) URL');
   const retryBase = integer('RSS_RETRY_BASE_MS', 60000);
+  const consent = config.GOOGLE_NEWS_SOCS ?? '';
+  if (typeof consent !== 'string' || !/^[\w.=-]*$/.test(consent))
+    throw new Error('GOOGLE_NEWS_SOCS must be a valid SOCS cookie value');
   const retryMax = integer('RSS_RETRY_MAX_MS', 3600000);
   if (retryMax < retryBase)
     throw new Error('RSS_RETRY_MAX_MS must be >= RSS_RETRY_BASE_MS');
   return {
     SEARCH_SOURCE: source.trim(),
     GOOGLE_NEWS_RSS_URL: httpUrl(feedUrl),
+    GOOGLE_NEWS_SOCS: consent,
     RSS_POLL_INTERVAL_MS: integer('RSS_POLL_INTERVAL_MS', 3600000),
     RSS_WORKER_BATCH_SIZE: integer('RSS_WORKER_BATCH_SIZE', 5, 100),
     RSS_WORKER_CYCLE_MS: integer('RSS_WORKER_CYCLE_MS', 5000, 300000),
@@ -64,6 +68,7 @@ export function rssWorkerSettings(config: {
       [
         'SEARCH_SOURCE',
         'GOOGLE_NEWS_RSS_URL',
+        'GOOGLE_NEWS_SOCS',
         'RSS_POLL_INTERVAL_MS',
         'RSS_WORKER_BATCH_SIZE',
         'RSS_WORKER_CYCLE_MS',

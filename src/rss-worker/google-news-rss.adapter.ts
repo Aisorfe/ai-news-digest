@@ -65,10 +65,17 @@ export class GoogleNewsRssAdapter {
     for (let hop = 0; hop <= 5; hop++) {
       if (!this.isSource(url))
         throw new RssPollError('Unexpected RSS source redirect');
+      const headers = new Headers(request.headers);
+      if (
+        phase &&
+        url.origin === 'https://news.google.com' &&
+        this.settings.GOOGLE_NEWS_SOCS
+      )
+        headers.append('Cookie', `SOCS=${this.settings.GOOGLE_NEWS_SOCS}`);
       const response = await this.gate.request(
         this.source,
         url.href,
-        request,
+        { ...request, headers },
         phase
           ? this.settings.GOOGLE_NEWS_TIMEOUT_MS
           : this.settings.RSS_TIMEOUT_MS,
@@ -85,6 +92,11 @@ export class GoogleNewsRssAdapter {
           response.status,
         );
       const next = new URL(httpUrl(new URL(location, url).href));
+      if (next.hostname === 'consent.google.com')
+        throw new RssPollError(
+          'Google News requires a consent choice',
+          response.status,
+        );
       if (!this.isSource(next)) {
         if (phase !== 'article_page')
           throw new RssPollError(
