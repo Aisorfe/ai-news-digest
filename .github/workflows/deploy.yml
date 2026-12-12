@@ -1,0 +1,94 @@
+name: CI and deploy
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    env:
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.4
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --dir client install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm build
+      - run: pnpm --dir client build
+
+  deploy:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
+    concurrency:
+      group: ai-news-digest-production
+      cancel-in-progress: false
+    env:
+      VDS_SSH_TARGET: ubuntu@82.47.160.188
+      PUBLIC_URL: https://ai-digest-5844.duckdns.org
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build deployment images
+        env:
+          AUTH0_DOMAIN: ${{ vars.AUTH0_DOMAIN }}
+          AUTH0_CLIENT_ID: ${{ vars.AUTH0_CLIENT_ID }}
+          AUTH0_AUDIENCE: ${{ vars.AUTH0_AUDIENCE }}
+        run: |
+          : "${AUTH0_DOMAIN:?Set production variable AUTH0_DOMAIN}"
+          : "${AUTH0_CLIENT_ID:?Set production variable AUTH0_CLIENT_ID}"
+          : "${AUTH0_AUDIENCE:?Set production variable AUTH0_AUDIENCE}"
+          docker build --platform linux/amd64 --target backend -t ai-news-digest-backend:local .
+          docker build --platform linux/amd64 --target web -t ai-news-digest-web:latest \
+            --build-arg VITE_AUTH0_DOMAIN="$AUTH0_DOMAIN" \
+            --build-arg VITE_AUTH0_CLIENT_ID="$AUTH0_CLIENT_ID" \
+            --build-arg VITE_AUTH0_AUDIENCE="$AUTH0_AUDIENCE" .
+      - name: Configure SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.VDS_SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.VDS_SSH_KNOWN_HOSTS }}
+        run: |
+          : "${SSH_PRIVATE_KEY:?Set production secret VDS_SSH_PRIVATE_KEY}"
+          : "${SSH_KNOWN_HOSTS:?Set production secret VDS_SSH_KNOWN_HOSTS}"
+          mkdir -p "$HOME/.ssh"
+          chmod 700 "$HOME/.ssh"
+          umask 077
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$HOME/.ssh/deploy_key"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          ssh-keygen -F "${VDS_SSH_TARGET#*@}" > /dev/null
+      - name: Deploy to VDS
+        shell: bash
+        run: |
+          ssh_options=(-i "$HOME/.ssh/deploy_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15)
+          ssh "${ssh_options[@]}" "$VDS_SSH_TARGET" 'cd ~/ai-news-digest && test -r .env.deploy && sudo -n docker compose version'
+          docker image save ai-news-digest-backend:local ai-news-digest-web:latest \
+            | gzip -1 \
+            | ssh "${ssh_options[@]}" "$VDS_SSH_TARGET" 'bash -o pipefail -c "gzip -dc | sudo -n docker image load"'
+          scp "${ssh_options[@]}" compose.yaml "$VDS_SSH_TARGET:ai-news-digest/compose.yaml.next"
+          ssh "${ssh_options[@]}" "$VDS_SSH_TARGET" '
+            cd ~/ai-news-digest &&
+            sudo -n docker compose -f compose.yaml.next --env-file .env.deploy config -q &&
+            mv compose.yaml.next compose.yaml &&
+            sudo -n docker compose --env-file .env.deploy up -d --no-build --wait --wait-timeout 90
+          '
+      - name: Check public endpoints
+        run: |
+          curl -fsS --retry 5 --retry-delay 3 --max-time 10 "$PUBLIC_URL/" -o /dev/null
+          curl -fsS --retry 5 --retry-delay 3 --max-time 10 "$PUBLIC_URL/api/" \
+            | jq -e '.name == "AI News Digest"'

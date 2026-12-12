@@ -6,6 +6,8 @@ import { CreateTopicModal } from './create-topic-modal';
 import { DeleteTopicModal } from './delete-topic-modal';
 import { WorkerStatusModal } from './worker-status-modal';
 import { EventHeading } from './event-heading';
+const showTopicSearch = false;
+
 type Sort = 'updated' | 'publishedAt' | 'articleCount';
 type TopicSort = 'created' | 'events' | 'unread';
 
@@ -494,7 +496,9 @@ export function Feed() {
         return 0;
     }
   };
-  const topicSearchQuery = topicSearch.trimStart().toLowerCase();
+  const topicSearchQuery = showTopicSearch
+    ? topicSearch.trimStart().toLowerCase()
+    : '';
   const sortedTopics = topics
     .filter(({ text }) => text.toLowerCase().includes(topicSearchQuery))
     .sort(
@@ -560,24 +564,26 @@ export function Feed() {
               ))}
             </div>
           </div>
-          <div className="sidebar-topic-search">
-            <input
-              type="search"
-              placeholder="Поиск по темам"
-              aria-label="Поиск по темам"
-              value={topicSearch}
-              onChange={(event) => setTopicSearch(event.target.value)}
-            />
-            {topicSearch && (
-              <button
-                className="icon-button"
-                aria-label="Очистить поиск"
-                onClick={() => setTopicSearch('')}
-              >
-                <UiIcon name="close" />
-              </button>
-            )}
-          </div>
+          {showTopicSearch && (
+            <div className="sidebar-topic-search">
+              <input
+                type="search"
+                placeholder="Поиск по темам"
+                aria-label="Поиск по темам"
+                value={topicSearch}
+                onChange={(event) => setTopicSearch(event.target.value)}
+              />
+              {topicSearch && (
+                <button
+                  className="icon-button"
+                  aria-label="Очистить поиск"
+                  onClick={() => setTopicSearch('')}
+                >
+                  <UiIcon name="close" />
+                </button>
+              )}
+            </div>
+          )}
           <div className="topic-list">
             <button
               className="topic-row"
@@ -682,15 +688,17 @@ export function Feed() {
                 />
                 <span>Только горячие</span>
               </label>
-              <select
-                aria-label="Сортировка событий"
-                value={sort}
-                onChange={(event) => setSort(event.target.value as Sort)}
-              >
-                <option value="updated">По обновлению</option>
-                <option value="publishedAt">По дате публикации</option>
-                <option value="articleCount">По числу статей</option>
-              </select>
+              <div className="feed-sort">
+                <select
+                  aria-label="Сортировка событий"
+                  value={sort}
+                  onChange={(event) => setSort(event.target.value as Sort)}
+                >
+                  <option value="updated">По обновлению</option>
+                  <option value="publishedAt">По дате публикации</option>
+                  <option value="articleCount">По числу статей</option>
+                </select>
+              </div>
               <button
                 className="icon-button"
                 title="Обновить ленту"

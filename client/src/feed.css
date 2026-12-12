@@ -206,8 +206,28 @@ body {
   background: #22c55e;
   font-weight: 700;
 }
-.feed-controls select {
-  min-width: 185px;
+.feed-sort {
+  position: relative;
+}
+
+.feed-sort select {
+  appearance: none;
+  min-width: 190px;
+  min-height: 36px;
+  padding-inline-end: 32px;
+}
+
+.feed-sort::after {
+  content: '';
+  position: absolute;
+  inset-inline-end: 13px;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  border-right: 1.5px solid #b3b3b3;
+  border-bottom: 1.5px solid #b3b3b3;
+  transform: translateY(-70%) rotate(45deg);
+  pointer-events: none;
 }
 
 .feed-controls {
