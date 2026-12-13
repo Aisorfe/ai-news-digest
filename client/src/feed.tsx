@@ -1,19 +1,30 @@
+import {
+  articleCountLabel,
+  dateFormat,
+  getEventDate,
+  isHotEvent,
+  sortLabels,
+} from './feed-presentation';
 import { UiIcon } from './ui-icon';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ApiFetch, Topic } from './api';
+import {
+  appendFeedPage,
+  FEED_PAGE_SIZE,
+  getTopics,
+  getFeedSidebar,
+  getFeedPage,
+  type FeedEvent,
+  type FeedPage,
+  type FeedSidebar,
+  type Sort,
+  type Topic,
+} from './api';
 import { useSession } from './session';
 import { CreateTopicModal } from './create-topic-modal';
 import { DeleteTopicModal } from './delete-topic-modal';
 import { WorkerStatusModal } from './worker-status-modal';
 import { EventHeading } from './event-heading';
 const showTopicSearch = false;
-
-type Sort = 'updated' | 'publishedAt' | 'articleCount';
-const sortLabels = {
-  updated: 'По обновлению',
-  publishedAt: 'По дате публикации',
-  articleCount: 'По числу статей',
-} satisfies Record<Sort, string>;
 
 type TopicSort = 'created' | 'events' | 'unread';
 
@@ -78,59 +89,10 @@ function readFeedPreferences(key: string) {
   }
 }
 
-type Article = {
-  id: string;
-  title: string;
-  canonicalUrl: string;
-  publisher: string | null;
-  publishedAt: string | null;
-};
-
-type FeedEvent = {
-  id: string;
-  title: string;
-  summaryShort: string | null;
-  summaryStandard: string | null;
-  lastMaterialUpdateAt: string;
-  topics: string[];
-  articles: Article[];
-};
-
-type FeedPage = { events: FeedEvent[]; nextCursor: string | null };
-type FeedSidebar = {
-  total: number;
-  counts: Record<string, number>;
-  events: Pick<FeedEvent, 'id' | 'topics'>[];
-};
-
-const dateFormat = new Intl.DateTimeFormat('ru', {
-  day: 'numeric',
-  month: 'short',
-  year: 'numeric',
-});
-const plurals = new Intl.PluralRules('ru');
-
-function articleCountLabel(count: number) {
-  const form = plurals.select(count);
-  return `${count} ${form === 'one' ? 'статья' : form === 'few' ? 'статьи' : 'статей'}`;
-}
-
-function isHotEvent(event: FeedEvent) {
-  return event.articles.length >= 5;
-}
-
 function EventCard({ event, isNew }: { event: FeedEvent; isNew: boolean }) {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const detailsId = `event-details-${event.id}`;
-  const publication = event.articles.reduce<number | undefined>(
-    (latest, article) => {
-      if (!article.publishedAt) return latest;
-      const value = Date.parse(article.publishedAt);
-      return latest === undefined ? value : Math.max(latest, value);
-    },
-    undefined,
-  );
-  const eventDate = publication ?? Date.parse(event.lastMaterialUpdateAt);
+  const eventDate = getEventDate(event);
 
   return (
     <article className={isNew ? 'event-card event-card-new' : 'event-card'}>
@@ -204,22 +166,6 @@ function EventCard({ event, isNew }: { event: FeedEvent; isNew: boolean }) {
       )}
     </article>
   );
-}
-
-async function loadJson<T>(
-  apiFetch: ApiFetch,
-  path: `/${string}`,
-  signal: AbortSignal,
-): Promise<T> {
-  const response = await apiFetch(path, { signal });
-  if (!response.ok) {
-    throw new Error(
-      response.status === 401
-        ? 'API отклонил авторизацию.'
-        : `API вернул ошибку HTTP ${response.status}.`,
-    );
-  }
-  return response.json();
 }
 
 export function Feed() {
@@ -312,7 +258,7 @@ export function Feed() {
   useEffect(() => {
     const controller = new AbortController();
     setTopicsError(false);
-    void loadJson<Topic[]>(apiFetch, '/users/me/topics', controller.signal)
+    void getTopics(apiFetch, controller.signal)
       .then((result) => {
         if (controller.signal.aborted) return;
         setTopics(result);
@@ -344,11 +290,7 @@ export function Feed() {
       if (inFlight || document.visibilityState !== 'visible') return;
       inFlight = true;
       try {
-        const index = await loadJson<FeedSidebar>(
-          apiFetch,
-          '/users/me/feed/sidebar',
-          controller.signal,
-        );
+        const index = await getFeedSidebar(apiFetch, controller.signal);
         if (controller.signal.aborted) return;
         for (const event of index.events) {
           if (knownEventIds.current.has(event.id)) continue;
@@ -384,10 +326,6 @@ export function Feed() {
   useEffect(() => {
     if (restoringTopic) return;
     const controller = new AbortController();
-    const params = new URLSearchParams({ limit: '30' });
-    if (sort !== 'updated') params.set('sort', sort);
-    if (topicId) params.set('topicId', topicId);
-    if (hotOnly) params.set('hotOnly', 'true');
     let current = cachedPages.current.get(feedKey);
     let inFlight = false;
     let firstLoad = true;
@@ -402,36 +340,28 @@ export function Feed() {
       if (append) {
         setLoadingMore(true);
         setMoreError(false);
-        params.set('cursor', current!.nextCursor!);
-      } else {
-        params.delete('cursor');
       }
       try {
-        const page = await loadJson<FeedPage>(
+        const page = await getFeedPage(
           apiFetch,
-          `/users/me/feed/page?${params}`,
+          {
+            sort,
+            topicId,
+            hotOnly,
+            cursor: append ? current?.nextCursor : null,
+          },
           controller.signal,
         );
         if (controller.signal.aborted) return;
         const previous = current;
         if (append && previous) {
-          const known = new Set(previous.events.map(({ id }) => id));
-          current = {
-            events: [
-              ...previous.events,
-              ...page.events.filter(({ id }) => !known.has(id)),
-            ],
-            nextCursor: page.nextCursor,
-          };
-        } else if (!firstLoad && previous && previous.events.length > 30) {
-          const seen = new Set(page.events.map(({ id }) => id));
-          current = {
-            events: [
-              ...page.events,
-              ...previous.events.filter(({ id }) => !seen.has(id)),
-            ],
-            nextCursor: previous.nextCursor,
-          };
+          current = appendFeedPage(previous, page);
+        } else if (
+          !firstLoad &&
+          previous &&
+          previous.events.length > FEED_PAGE_SIZE
+        ) {
+          current = appendFeedPage(page, previous);
         } else {
           current = page;
         }

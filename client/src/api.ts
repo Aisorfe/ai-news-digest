@@ -3,15 +3,154 @@ export type ApiFetch = (
   init?: RequestInit,
 ) => Promise<Response>;
 
-export function createApiFetch(getToken: () => Promise<string>): ApiFetch {
+export function createApiFetch(
+  getToken: () => Promise<string>,
+  baseUrl = '/api',
+): ApiFetch {
+  const base = baseUrl.replace(/\/+$/, '');
   return async (path, init = {}) => {
-    init.signal?.throwIfAborted();
+    if (init.signal?.aborted) throw new Error('Запрос отменён.');
     const token = await getToken();
-    init.signal?.throwIfAborted();
+    if (init.signal?.aborted) throw new Error('Запрос отменён.');
     const headers = new Headers(init.headers);
     headers.set('Authorization', `Bearer ${token}`);
-    return fetch(`/api${path}`, { ...init, headers });
+    return fetch(`${base}${path}`, { ...init, headers });
   };
 }
 
 export type Topic = { id: string; text: string; createdAt: string };
+
+type Article = {
+  id: string;
+  title: string;
+  canonicalUrl: string;
+  publisher: string | null;
+  publishedAt: string | null;
+};
+
+export type FeedEvent = {
+  id: string;
+  title: string;
+  summaryShort: string | null;
+  summaryStandard: string | null;
+  lastMaterialUpdateAt: string;
+  topics: string[];
+  articles: Article[];
+};
+
+export type FeedPage = { events: FeedEvent[]; nextCursor: string | null };
+export type FeedSidebar = {
+  total: number;
+  counts: Record<string, number>;
+  events: Pick<FeedEvent, 'id' | 'topics'>[];
+};
+
+export type Sort = 'updated' | 'publishedAt' | 'articleCount';
+export const FEED_PAGE_SIZE = 30;
+
+async function loadJson<T>(
+  apiFetch: ApiFetch,
+  path: `/${string}`,
+  signal?: AbortSignal,
+): Promise<T> {
+  const response = await apiFetch(path, { signal });
+  if (!response.ok) {
+    throw new Error(
+      response.status === 401
+        ? 'API отклонил авторизацию.'
+        : `API вернул ошибку HTTP ${response.status}.`,
+    );
+  }
+  return response.json();
+}
+
+function requestProfile(apiFetch: ApiFetch, signal?: AbortSignal) {
+  return apiFetch('/users/me', { method: 'POST', signal });
+}
+
+export async function ensureProfile(apiFetch: ApiFetch, signal?: AbortSignal) {
+  const response = await requestProfile(apiFetch, signal);
+  if (!response.ok)
+    throw new Error(`Запрос профиля вернул HTTP ${response.status}.`);
+}
+
+export function getTopics(apiFetch: ApiFetch, signal?: AbortSignal) {
+  return loadJson<Topic[]>(apiFetch, '/users/me/topics', signal);
+}
+
+export function getFeedSidebar(apiFetch: ApiFetch, signal?: AbortSignal) {
+  return loadJson<FeedSidebar>(apiFetch, '/users/me/feed/sidebar', signal);
+}
+
+export function getFeedPage(
+  apiFetch: ApiFetch,
+  {
+    sort = 'updated',
+    topicId,
+    hotOnly,
+    cursor,
+  }: {
+    sort?: Sort;
+    topicId?: string;
+    hotOnly?: boolean;
+    cursor?: string | null;
+  } = {},
+  signal?: AbortSignal,
+) {
+  const params = [`limit=${FEED_PAGE_SIZE}`];
+  if (sort !== 'updated') params.push(`sort=${encodeURIComponent(sort)}`);
+  if (topicId) params.push(`topicId=${encodeURIComponent(topicId)}`);
+  if (hotOnly) params.push('hotOnly=true');
+  if (cursor) params.push(`cursor=${encodeURIComponent(cursor)}`);
+  return loadJson<FeedPage>(
+    apiFetch,
+    `/users/me/feed/page?${params.join('&')}`,
+    signal,
+  );
+}
+
+export function appendFeedPage(previous: FeedPage, page: FeedPage): FeedPage {
+  const known = new Set(previous.events.map(({ id }) => id));
+  return {
+    events: [
+      ...previous.events,
+      ...page.events.filter(({ id }) => !known.has(id)),
+    ],
+    nextCursor: page.nextCursor,
+  };
+}
+
+export async function createTopic(
+  apiFetch: ApiFetch,
+  text: string,
+): Promise<Topic> {
+  const create = () =>
+    apiFetch('/users/me/topics', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: text.trim() }),
+    });
+  let response = await create();
+  if (response.status === 404) {
+    const profile = await requestProfile(apiFetch);
+    if (!profile.ok) throw new Error('Не удалось создать профиль.');
+    response = await create();
+  }
+  if (response.status === 422) {
+    throw new Error(
+      'Не удалось обработать эту тему. Попробуйте уточнить описание.',
+    );
+  }
+  if (!response.ok)
+    throw new Error(`API вернул ошибку HTTP ${response.status}.`);
+  return response.json();
+}
+
+export async function deleteTopic(apiFetch: ApiFetch, id: string) {
+  const response = await apiFetch(
+    `/users/me/topics/${encodeURIComponent(id)}`,
+    { method: 'DELETE' },
+  );
+  if (!response.ok)
+    throw new Error(`API вернул ошибку HTTP ${response.status}.`);
+}

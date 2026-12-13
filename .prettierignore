@@ -4,3 +4,6 @@ package-lock.json
 drizzle/meta
 client/pnpm-lock.yaml
 
+mobile/pnpm-lock.yaml
+mobile/.expo
+mobile/ios

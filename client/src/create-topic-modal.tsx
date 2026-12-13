@@ -1,6 +1,6 @@
 import { Dialog } from './dialog';
 import { useState } from 'react';
-import type { Topic } from './api';
+import { createTopic, type Topic } from './api';
 import { useSession } from './session';
 
 export function CreateTopicModal({
@@ -19,27 +19,7 @@ export function CreateTopicModal({
     setSaving(true);
     setError(undefined);
     try {
-      const create = () =>
-        apiFetch('/users/me/topics', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text: text.trim() }),
-        });
-      let response = await create();
-      if (response.status === 404) {
-        const profile = await apiFetch('/users/me', { method: 'POST' });
-        if (!profile.ok) throw new Error('Не удалось создать профиль.');
-        response = await create();
-      }
-      if (!response.ok) {
-        if (response.status === 422) {
-          throw new Error(
-            'Не удалось обработать эту тему. Попробуйте уточнить описание.',
-          );
-        }
-        throw new Error(`API вернул ошибку HTTP ${response.status}.`);
-      }
-      const topic: Topic = await response.json();
+      const topic = await createTopic(apiFetch, text);
       onCreated(topic);
     } catch (cause) {
       setError(

@@ -75,3 +75,32 @@ exports.onExecutePostLogin = async (event, api) => {
 После выхода и нового входа `POST /users/me` заполнит `users.email` у
 существующего профиля, если Auth0 подтвердил email. Вход без подтверждённого
 email сохраняется, а уже записанный адрес при отсутствии claim не затирается.
+
+## iOS через Expo
+
+В том же Auth0 tenant создайте приложение типа **Native**. Включите то же
+подключение пользователей и задайте тот же API audience, что для веб-клиента.
+Для приложения укажите этот адрес в **Allowed Callback URLs** и **Allowed Logout URLs**:
+
+```text
+ai-news-digest://YOUR_AUTH0_DOMAIN/ios/org.ainewsdigest.mobile/callback
+```
+
+Скопируйте `mobile/.env.example` в `mobile/.env.local` и заполните
+`EXPO_PUBLIC_AUTH0_DOMAIN`, `EXPO_PUBLIC_AUTH0_CLIENT_ID` и
+`EXPO_PUBLIC_AUTH0_AUDIENCE`. Используйте Client ID Native-приложения. Для
+сохранения входа включите Refresh Token Rotation для Native-приложения и
+Allow Offline Access для API. В приложении используется тот же профиль,
+который сервер определяет по `iss` и `sub`.
+
+На macOS с Xcode и CocoaPods установите зависимости и запустите development build:
+
+```sh
+pnpm --dir mobile install --frozen-lockfile
+pnpm --dir mobile exec expo prebuild --platform ios --no-install
+pnpm --dir mobile ios
+```
+
+Первый экран после входа показывает ленту. В верхней части экрана можно
+переключить тему. Источники открываются из карточки события. Запросы к профилю,
+темам и ленте используют общий модуль `client/src/api.ts`.

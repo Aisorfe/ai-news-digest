@@ -1,6 +1,6 @@
 import { Dialog } from './dialog';
 import { useState } from 'react';
-import type { Topic } from './api';
+import { deleteTopic, type Topic } from './api';
 import { useSession } from './session';
 
 export function DeleteTopicModal({
@@ -21,12 +21,7 @@ export function DeleteTopicModal({
     setDeleting(true);
     setError(undefined);
     try {
-      const response = await apiFetch(
-        `/users/me/topics/${encodeURIComponent(topic.id)}`,
-        { method: 'DELETE' },
-      );
-      if (!response.ok)
-        throw new Error(`API вернул ошибку HTTP ${response.status}.`);
+      await deleteTopic(apiFetch, topic.id);
       onDeleted(topic.id);
     } catch (cause) {
       setError(

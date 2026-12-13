@@ -1,27 +1,7 @@
 import { Dialog } from './dialog';
 import { useEffect, useState } from 'react';
 import type { ApiFetch } from './api';
-
-const localDateTime = new Intl.DateTimeFormat('ru-RU', {
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-  hour: '2-digit',
-  minute: '2-digit',
-  second: '2-digit',
-  timeZoneName: 'short',
-});
-
-function localizeTimestamp(_key: string, value: unknown) {
-  if (
-    typeof value === 'string' &&
-    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(value)
-  ) {
-    const timestamp = Date.parse(value);
-    if (Number.isFinite(timestamp)) return localDateTime.format(timestamp);
-  }
-  return value;
-}
+import { getWorkerStatus } from './worker-status';
 
 function highlightJson(json: string) {
   const tokens =
@@ -57,13 +37,8 @@ export function WorkerStatusModal({
     const controller = new AbortController();
     void (async () => {
       try {
-        const response = await apiFetch('/worker/status', {
-          signal: controller.signal,
-        });
-        if (!response.ok) throw new Error('Worker status request failed');
-        const result: unknown = await response.json();
-        if (!controller.signal.aborted)
-          setStatus(JSON.stringify(result, localizeTimestamp, 2));
+        const result = await getWorkerStatus(apiFetch, controller.signal);
+        if (!controller.signal.aborted) setStatus(result);
       } catch {
         if (!controller.signal.aborted) setError(true);
       }

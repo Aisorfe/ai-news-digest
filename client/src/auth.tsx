@@ -1,6 +1,6 @@
 import { Auth0Provider, useAuth0 } from '@auth0/auth0-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { createApiFetch } from './api';
+import { createApiFetch, ensureProfile } from './api';
 import { SessionContext } from './session';
 import { Feed } from './feed';
 
@@ -50,10 +50,8 @@ function Auth0Feed() {
     const controller = new AbortController();
     setProfileReady(false);
     setProfileError(undefined);
-    void apiFetch('/users/me', { method: 'POST', signal: controller.signal })
-      .then((response) => {
-        if (!response.ok)
-          throw new Error(`Запрос профиля вернул HTTP ${response.status}.`);
+    void ensureProfile(apiFetch, controller.signal)
+      .then(() => {
         if (!controller.signal.aborted) setProfileReady(true);
       })
       .catch((cause: unknown) => {
