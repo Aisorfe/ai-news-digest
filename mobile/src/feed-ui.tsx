@@ -1,4 +1,4 @@
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { iconPaths } from '../../client/src/icon-paths';
 import { brandPath } from './brand-path';
@@ -25,11 +25,13 @@ export function Icon({
   color = '#b3b3b3',
   size = 18,
   flipped = false,
+  filled = false,
 }: {
   name: IconName;
   color?: string;
   size?: number;
   flipped?: boolean;
+  filled?: boolean;
 }) {
   return (
     <Svg
@@ -40,7 +42,7 @@ export function Icon({
     >
       <Path
         d={iconPaths[name]}
-        fill="none"
+        fill={filled ? color : 'none'}
         stroke={color}
         strokeWidth={1.75}
         strokeLinecap="round"
@@ -57,6 +59,7 @@ export function IconButton({
   active,
   color,
   disabled,
+  size,
 }: {
   icon: IconName;
   label: string;
@@ -64,6 +67,7 @@ export function IconButton({
   active?: boolean;
   color?: string;
   disabled?: boolean;
+  size?: number;
 }) {
   return (
     <Pressable
@@ -74,9 +78,12 @@ export function IconButton({
       onPress={onPress}
       disabled={disabled}
     >
-      <View style={[styles.iconSurface, active && styles.active]}>
-        <Icon name={icon} color={active ? '#22c55e' : color} />
-      </View>
+      <Icon
+        name={icon}
+        color={active ? '#22c55e' : color}
+        filled={active}
+        size={size}
+      />
     </Pressable>
   );
 }
@@ -96,13 +103,5 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  iconSurface: {
-    width: 32,
-    height: 32,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 7,
-  },
-  active: { backgroundColor: '#273b2c' },
   flipped: { transform: [{ rotate: '180deg' }] },
 });

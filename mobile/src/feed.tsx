@@ -1,21 +1,33 @@
-import { useEffect, useRef, useState } from 'react';
+import { File, Paths } from 'expo-file-system';
 import {
-  ActionSheetIOS,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import {
+  AccessibilityInfo,
   ActivityIndicator,
   Alert,
-  FlatList,
+  Animated,
+  AppState,
+  Easing,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
   useWindowDimensions,
   View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   appendFeedPage,
   createTopic,
-  deleteTopic,
+  FEED_PAGE_SIZE,
   getFeedPage,
   getFeedSidebar,
   getTopics,
@@ -23,59 +35,189 @@ import {
   type FeedEvent,
   type FeedPage,
   type FeedSidebar,
-  type Sort,
   type Topic,
 } from '../../client/src/api';
-import { sortLabels } from '../../client/src/feed-presentation';
-import { EventCard } from './feed-card';
+import {
+  EventCard,
+  EventCardSkeleton,
+  eventCardSkeletonHeight,
+} from './feed-card';
+import {
+  countUnreadEvents,
+  deserializeFeedIndex,
+  updateFeedIndex,
+  type FeedIndex,
+} from './feed-index';
 import { BrandIcon, fonts, fontSizes, Icon, IconButton } from './feed-ui';
 import { WorkerStatus } from './worker-status';
 
-const topicOrders = [
-  ['created', 'calendar', 'По дате создания'],
-  ['events', 'sort', 'По количеству событий'],
-  ['unread', 'bell', 'С новыми событиями сначала'],
-] as const;
-type TopicSort = (typeof topicOrders)[number][0];
-const sortOptions = Object.keys(sortLabels) as Sort[];
+const eventGap = 10;
 
 export function MobileFeed({
   apiFetch,
   onSignOut,
   name,
+  subject,
 }: {
   apiFetch: ApiFetch;
   onSignOut: () => void;
   name: string;
+  subject: string;
 }) {
-  const listRef = useRef<FlatList<FeedEvent>>(null);
-  const [sort, setSort] = useState<Sort>('updated');
+  const listRef = useRef<Animated.FlatList<FeedEvent>>(null);
+  const [scrollY] = useState(() => new Animated.Value(0));
+  const [headerOffset] = useState(() => new Animated.Value(0));
+  const [headerHeight, setHeaderHeight] = useState(0);
+  const [headerHidden, setHeaderHidden] = useState(false);
+  const headerScrollAnchor = useRef(0);
   const [hotOnly, setHotOnly] = useState(false);
-  const [topicSort, setTopicSort] = useState<TopicSort>('created');
-  const [sidebar, setSidebar] = useState<FeedSidebar>();
+  const [indexFile] = useState(
+    () =>
+      new File(
+        Paths.document,
+        `feed-${encodeURIComponent(subject).replaceAll('_', '%5F').replaceAll('%', '_')}.json`,
+      ),
+  );
+  const [{ sidebar, index }, setSidebarData] = useState<{
+    sidebar?: FeedSidebar;
+    index?: FeedIndex;
+  }>(() => ({ index: readIndex(indexFile) }));
+  const [sidebarFailed, setSidebarFailed] = useState(false);
+  const [sidebarLoading, setSidebarLoading] = useState(true);
   const [profileOpen, setProfileOpen] = useState(false);
   const [workerOpen, setWorkerOpen] = useState(false);
   const [savingTopic, setSavingTopic] = useState(false);
   const [topics, setTopics] = useState<Topic[]>([]);
   const [topicsOpen, setTopicsOpen] = useState(false);
+  const [reduceMotion, setReduceMotion] = useState(true);
   const [topicsFailed, setTopicsFailed] = useState(false);
   const [topicId, setTopicId] = useState<string>();
-  const [page, setPage] = useState<FeedPage>();
+  const feedKey = JSON.stringify([topicId, hotOnly]);
+  const [loadedPage, setLoadedPage] = useState<{
+    key: string;
+    page: FeedPage;
+  }>();
+  const page = loadedPage?.key === feedKey ? loadedPage.page : undefined;
   const [cursor, setCursor] = useState<string>();
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string>();
   const [revision, setRevision] = useState(0);
   const [pageAttempt, setPageAttempt] = useState(0);
 
   useEffect(() => {
-    const controller = new AbortController();
-    setTopicsFailed(false);
-    void getFeedSidebar(apiFetch, controller.signal).then(
-      (result) => {
-        if (!controller.signal.aborted) setSidebar(result);
+    const offset = headerHidden ? -headerHeight : 0;
+    if (reduceMotion) {
+      headerOffset.setValue(offset);
+      return;
+    }
+    const animation = Animated.timing(headerOffset, {
+      toValue: offset,
+      duration: 180,
+      easing: Easing.out(Easing.quad),
+      useNativeDriver: true,
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [headerHeight, headerHidden, headerOffset, reduceMotion]);
+
+  function updateHeaderOnScroll({
+    nativeEvent: { contentOffset, contentSize, layoutMeasurement },
+  }: NativeSyntheticEvent<NativeScrollEvent>) {
+    const maxOffset = Math.max(
+      0,
+      contentSize.height - layoutMeasurement.height,
+    );
+    const offset = Math.max(0, Math.min(contentOffset.y, maxOffset));
+    const anchor = headerScrollAnchor.current;
+
+    if (offset === 0 || topicsOpen || refreshing) {
+      headerScrollAnchor.current = offset;
+      if (headerHidden) setHeaderHidden(false);
+    } else if (headerHidden) {
+      headerScrollAnchor.current = Math.max(anchor, offset);
+      if (anchor - offset >= 12) {
+        headerScrollAnchor.current = offset;
+        setHeaderHidden(false);
+      }
+    } else {
+      headerScrollAnchor.current = Math.min(anchor, offset);
+      if (offset >= headerHeight && offset - anchor >= 12) {
+        headerScrollAnchor.current = offset;
+        setHeaderHidden(true);
+      }
+    }
+  }
+
+  useEffect(() => {
+    let mounted = true;
+    const subscription = AccessibilityInfo.addEventListener(
+      'reduceMotionChanged',
+      setReduceMotion,
+    );
+    void AccessibilityInfo.isReduceMotionEnabled().then(
+      (enabled) => {
+        if (mounted) setReduceMotion(enabled);
       },
       () => undefined,
     );
+    return () => {
+      mounted = false;
+      subscription.remove();
+    };
+  }, []);
+
+  const refresh = useCallback(() => {
+    setLoading(true);
+    setCursor(undefined);
+    setRevision((value) => value + 1);
+  }, []);
+
+  useEffect(() => {
+    let wasInBackground = AppState.currentState === 'background';
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'background') wasInBackground = true;
+      if (state === 'active' && wasInBackground) {
+        wasInBackground = false;
+        refresh();
+      }
+    });
+    return () => subscription.remove();
+  }, [refresh]);
+
+  useEffect(() => {
+    if (!index) return;
+    try {
+      indexFile.write(
+        JSON.stringify({ ids: [...index.ids], unread: [...index.unread] }),
+      );
+    } catch {
+      // The current session can still track unread events.
+    }
+  }, [index, indexFile]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setTopicsFailed(false);
+    setSidebarFailed(false);
+    setSidebarLoading(true);
+    void getFeedSidebar(apiFetch, controller.signal)
+      .then(
+        (result) => {
+          if (!controller.signal.aborted) {
+            setSidebarData(({ index }) => ({
+              sidebar: result,
+              index: updateFeedIndex(index, result.events),
+            }));
+          }
+        },
+        () => {
+          if (!controller.signal.aborted) setSidebarFailed(true);
+        },
+      )
+      .finally(() => {
+        if (!controller.signal.aborted) setSidebarLoading(false);
+      });
     void getTopics(apiFetch, controller.signal).then(
       (result) => {
         if (controller.signal.aborted) return;
@@ -97,15 +239,24 @@ export function MobileFeed({
     setError(undefined);
     void getFeedPage(
       apiFetch,
-      { topicId, cursor, sort, hotOnly },
+      { topicId, cursor, sort: 'updated', hotOnly },
       controller.signal,
     )
       .then(
         (result) => {
           if (controller.signal.aborted) return;
-          setPage((previous) =>
-            cursor && previous ? appendFeedPage(previous, result) : result,
-          );
+          setLoadedPage((loaded) => {
+            const previous = loaded?.key === feedKey ? loaded.page : undefined;
+            if (previous && cursor)
+              return { key: feedKey, page: appendFeedPage(previous, result) };
+            if (
+              result.nextCursor &&
+              previous &&
+              previous.events.length > FEED_PAGE_SIZE
+            )
+              return { key: feedKey, page: appendFeedPage(result, previous) };
+            return { key: feedKey, page: result };
+          });
         },
         (cause: unknown) => {
           if (!controller.signal.aborted) {
@@ -116,70 +267,61 @@ export function MobileFeed({
         },
       )
       .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
+        if (controller.signal.aborted) return;
+        setLoading(false);
+        setRefreshing(false);
       });
     return () => controller.abort();
-  }, [apiFetch, cursor, hotOnly, pageAttempt, revision, sort, topicId]);
+  }, [apiFetch, cursor, feedKey, hotOnly, pageAttempt, revision, topicId]);
+
+  function loadNextPage() {
+    const nextCursor = page?.nextCursor;
+    if (loading || error || !nextCursor || nextCursor === cursor) return;
+    setLoading(true);
+    setCursor(nextCursor);
+  }
 
   function selectTopic(id?: string) {
     setTopicsOpen(false);
     if (id === topicId) return;
     listRef.current?.scrollToOffset({ offset: 0, animated: false });
-    markRead(page?.events.map((event) => event.id) ?? []);
+    if (page) {
+      setSidebarData((previous) => {
+        if (!previous.index) return previous;
+        const unread = new Set(previous.index.unread);
+        for (const { id } of page.events) unread.delete(id);
+        return { ...previous, index: { ...previous.index, unread } };
+      });
+    }
     resetPage();
     setTopicId(id);
   }
 
-  function refresh() {
-    setCursor(undefined);
-    setRevision((value) => value + 1);
-  }
-
   function resetPage() {
     setLoading(true);
-    setPage(undefined);
+    setLoadedPage(undefined);
     setCursor(undefined);
   }
 
   const { height } = useWindowDimensions();
+  const skeletonCount = Math.ceil(
+    height / (eventCardSkeletonHeight + eventGap),
+  );
   const { bottom } = useSafeAreaInsets();
   const selectedTopic = topics.find(({ id }) => id === topicId);
   const title = selectedTopic?.text ?? 'Все события';
-  const [unseenIds, markRead] = useUnseenIds(sidebar);
-  const unreadTopics = new Set(
-    sidebar?.events
-      .filter(({ id }) => unseenIds.has(id))
-      .flatMap(({ topics }) => topics),
+  const unseenIds = index?.unread;
+  const { byTopic: unreadCounts, total: totalUnread } = countUnreadEvents(
+    sidebar?.events,
+    unseenIds,
   );
-  const sortedTopics = [...topics].sort((a, b) => {
-    const rank = (topic: Topic) => {
-      if (topicSort === 'events') return sidebar?.counts[topic.text] ?? 0;
-      if (topicSort === 'unread') return Number(unreadTopics.has(topic.text));
-      return 0;
-    };
-    return (
-      rank(b) - rank(a) || Date.parse(a.createdAt) - Date.parse(b.createdAt)
-    );
-  });
-
-  function changeSort() {
-    ActionSheetIOS.showActionSheetWithOptions(
-      {
-        options: [...sortOptions.map((option) => sortLabels[option]), 'Отмена'],
-        cancelButtonIndex: sortOptions.length,
-        userInterfaceStyle: 'dark',
-      },
-      (index) => {
-        const next = sortOptions[index];
-        if (!next || next === sort) return;
-        resetPage();
-        setSort(next);
-      },
-    );
-  }
+  const sortedTopics = [...topics].sort(
+    (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt),
+  );
 
   function addTopic() {
     if (savingTopic) return;
+    setTopicsOpen(false);
     Alert.prompt('Новая тема', 'Что отслеживать?', [
       { text: 'Отмена', style: 'cancel' },
       {
@@ -207,49 +349,32 @@ export function MobileFeed({
     ]);
   }
 
-  function removeTopic(topic: Topic) {
-    Alert.alert(
-      'Удалить тему?',
-      `Тема «${topic.text}» исчезнет из вашего списка и ленты.`,
-      [
-        { text: 'Отмена', style: 'cancel' },
-        {
-          text: 'Удалить',
-          style: 'destructive',
-          onPress: () => {
-            void deleteTopic(apiFetch, topic.id)
-              .then(() => {
-                setTopics((current) =>
-                  current.filter(({ id }) => id !== topic.id),
-                );
-                selectTopic();
-                refresh();
-              })
-              .catch(showError);
-          },
-        },
-      ],
-    );
-  }
-
-  function topicRow(id: string | undefined, text: string, count: number) {
+  function topicRow(id: string | undefined, text: string) {
     const active = id === topicId;
+    const unreadCount =
+      id === undefined ? totalUnread : (unreadCounts.get(text) ?? 0);
     return (
       <Pressable
         key={id ?? 'all'}
         style={[styles.topicRow, active && styles.active]}
         accessibilityRole="button"
+        accessibilityLabel={
+          unreadCount > 0
+            ? `${text}. Непрочитанных событий: ${unreadCount}`
+            : text
+        }
         accessibilityState={{ selected: active }}
         onPress={() => selectTopic(id)}
       >
-        {id && unreadTopics.has(text) && <View style={styles.dot} />}
         <Text
           style={[styles.topicName, active && styles.green]}
           numberOfLines={1}
         >
           {text}
         </Text>
-        <Text style={[styles.text, active && styles.green]}>{count}</Text>
+        {unreadCount > 0 && (
+          <Text style={styles.unreadCount}>{unreadCount}</Text>
+        )}
       </Pressable>
     );
   }
@@ -257,9 +382,21 @@ export function MobileFeed({
   const feedHeader = (
     <View style={styles.feedHeader}>
       <View style={styles.titleRow}>
-        <Text accessibilityRole="header" style={styles.title}>
-          {title}
-        </Text>
+        <View style={styles.titleGroup}>
+          <Text accessibilityRole="header" style={styles.title}>
+            {title}
+          </Text>
+          <IconButton
+            icon="flame"
+            label="Только горячие"
+            size={21}
+            active={hotOnly}
+            onPress={() => {
+              resetPage();
+              setHotOnly((value) => !value);
+            }}
+          />
+        </View>
         <IconButton
           icon="diagnostics"
           label="Диагностика воркера"
@@ -287,162 +424,175 @@ export function MobileFeed({
           </Pressable>
         )}
       </View>
-      <View style={styles.controls}>
-        <Pressable
-          style={styles.selector}
-          accessibilityRole="button"
-          accessibilityLabel={`Сортировка событий, ${sortLabels[sort]}`}
-          onPress={changeSort}
-        >
-          <Text style={styles.selectorText} numberOfLines={1}>
-            {sortLabels[sort]}
-          </Text>
-          <Icon name="chevron" size={16} />
-        </Pressable>
-        <View style={styles.actions}>
-          <IconButton
-            icon="flame"
-            label="Только горячие"
-            active={hotOnly}
-            onPress={() => {
-              resetPage();
-              setHotOnly((value) => !value);
-            }}
-          />
-          <IconButton
-            icon="refresh"
-            label="Обновить ленту"
-            onPress={refresh}
-            disabled={loading}
-          />
-          {selectedTopic && (
-            <IconButton
-              icon="delete"
-              label="Удалить тему"
-              onPress={() => removeTopic(selectedTopic)}
-            />
-          )}
-        </View>
-      </View>
     </View>
   );
 
   return (
     <>
-      <View style={styles.sidebar}>
-        <View style={styles.brandRow}>
-          <BrandIcon />
-          <Text style={styles.brand}>AI News Digest</Text>
-          <Pressable
-            style={[styles.selector, styles.topicSelector]}
-            accessibilityRole="button"
-            accessibilityLabel={`Выбрать тему, ${title}`}
-            accessibilityState={{ expanded: topicsOpen }}
-            onPress={() => setTopicsOpen(!topicsOpen)}
-          >
-            <Text style={styles.selectorText} numberOfLines={1}>
-              {title}
+      <View style={styles.body}>
+        <Animated.View
+          style={[
+            styles.sidebar,
+            { transform: [{ translateY: headerOffset }] },
+          ]}
+          onLayout={({ nativeEvent }) =>
+            setHeaderHeight(nativeEvent.layout.height)
+          }
+          pointerEvents={headerHidden ? 'none' : 'auto'}
+          accessibilityElementsHidden={headerHidden}
+        >
+          <View style={styles.brandRow}>
+            <BrandIcon />
+            <Text style={styles.brand} numberOfLines={1}>
+              AI News Digest
             </Text>
-            <Icon name="chevron" size={16} flipped={topicsOpen} />
-          </Pressable>
-        </View>
-        {topicsOpen && (
-          <>
-            <View style={styles.sidebarHeading}>
-              <Text style={styles.sidebarLabel}>Темы ({topics.length})</Text>
+            <View style={styles.topicControls}>
+              <Pressable
+                style={[styles.selector, styles.topicSelector]}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  totalUnread > 0
+                    ? `Мои темы. Выбрано: ${title}. Всего непрочитанных событий: ${totalUnread}`
+                    : `Мои темы. Выбрано: ${title}`
+                }
+                accessibilityState={{ expanded: topicsOpen }}
+                onPress={() => setTopicsOpen((open) => !open)}
+              >
+                <Text style={styles.selectorText} numberOfLines={1}>
+                  Мои темы
+                </Text>
+                {totalUnread > 0 && (
+                  <Text style={styles.unreadCount}>{totalUnread}</Text>
+                )}
+                <Icon name="chevron" size={16} flipped={topicsOpen} />
+              </Pressable>
               <IconButton
                 icon="add"
                 label="Новая тема"
+                size={21}
                 color="#22c55e"
                 onPress={addTopic}
                 disabled={savingTopic}
               />
-              <View style={styles.spacer} />
-              {topicOrders.map(([key, icon, label]) => (
-                <IconButton
-                  key={key}
-                  icon={icon}
-                  label={label}
-                  active={key === topicSort}
-                  onPress={() => setTopicSort(key)}
-                />
-              ))}
             </View>
-            <ScrollView
-              style={{ maxHeight: height * 0.4 }}
-              nestedScrollEnabled
-              keyboardShouldPersistTaps="handled"
-            >
-              {topicRow(undefined, 'Все события', sidebar?.total ?? 0)}
-              {sortedTopics.map(({ id, text }) =>
-                topicRow(id, text, sidebar?.counts[text] ?? 0),
-              )}
-            </ScrollView>
-            {topicsFailed && (
-              <Text style={styles.error} onPress={refresh}>
-                Не удалось загрузить темы. Повторить
-              </Text>
-            )}
-          </>
-        )}
-      </View>
-      <FlatList
-        ref={listRef}
-        style={styles.list}
-        contentContainerStyle={{ paddingBottom: bottom + 12 }}
-        contentInsetAdjustmentBehavior="never"
-        scrollIndicatorInsets={{ bottom }}
-        data={page?.events ?? []}
-        keyExtractor={({ id }) => id}
-        renderItem={({ item }) => (
-          <View style={styles.event}>
-            <EventCard event={item} unread={unseenIds.has(item.id)} />
           </View>
-        )}
-        ItemSeparatorComponent={() => <View style={styles.separator} />}
-        ListHeaderComponent={feedHeader}
-        onRefresh={refresh}
-        refreshing={loading && !cursor && !!page}
-        ListEmptyComponent={
-          !error ? (
-            <View style={styles.empty}>
-              <Text style={styles.text}>
-                {loading
-                  ? 'Загрузка событий…'
-                  : hotOnly
+        </Animated.View>
+        <Animated.FlatList
+          ref={listRef}
+          accessibilityElementsHidden={topicsOpen}
+          style={styles.list}
+          contentContainerStyle={{
+            paddingTop: headerHeight,
+            paddingBottom: bottom + 12,
+          }}
+          contentInsetAdjustmentBehavior="never"
+          scrollIndicatorInsets={{
+            top: headerHidden ? 0 : headerHeight,
+            bottom,
+          }}
+          data={page?.events ?? []}
+          keyExtractor={({ id }) => id}
+          renderItem={({ item }) => (
+            <View style={styles.event}>
+              <EventCard
+                event={item}
+                unread={unseenIds?.has(item.id) ?? false}
+              />
+            </View>
+          )}
+          ItemSeparatorComponent={() => <View style={styles.separator} />}
+          ListHeaderComponent={feedHeader}
+          onEndReached={loadNextPage}
+          onEndReachedThreshold={0.25}
+          alwaysBounceVertical
+          onScroll={Animated.event(
+            [{ nativeEvent: { contentOffset: { y: scrollY } } }],
+            { useNativeDriver: true, listener: updateHeaderOnScroll },
+          )}
+          scrollEventThrottle={16}
+          refreshControl={
+            <RefreshControl
+              progressViewOffset={headerHeight}
+              tintColor={refreshing ? '#22c55e' : 'transparent'}
+              onRefresh={() => {
+                setRefreshing(true);
+                refresh();
+              }}
+              refreshing={refreshing}
+            />
+          }
+          ListEmptyComponent={
+            error ? null : loading ? (
+              <View
+                style={[styles.event, styles.skeletonList]}
+                accessible
+                accessibilityLabel="Загрузка событий"
+                accessibilityState={{ busy: true }}
+              >
+                {Array.from({ length: skeletonCount }, (_, index) => (
+                  <EventCardSkeleton key={index} />
+                ))}
+              </View>
+            ) : (
+              <View style={styles.empty}>
+                <Text style={styles.text}>
+                  {hotOnly
                     ? 'Горячих событий пока нет'
                     : topicId
                       ? 'По этой теме пока нет событий'
                       : 'В ленте пока нет событий'}
-              </Text>
-            </View>
-          ) : null
-        }
-        ListFooterComponent={
-          error ? (
-            <View style={styles.event}>
-              <Text style={styles.error}>{error}</Text>
-              <Pressable
-                style={styles.action}
-                accessibilityRole="button"
-                onPress={() => setPageAttempt((value) => value + 1)}
-              >
-                <Text style={styles.text}>Повторить</Text>
-              </Pressable>
-            </View>
-          ) : loading && cursor ? (
-            <ActivityIndicator />
-          ) : page?.nextCursor && !loading ? (
-            <Pressable
-              style={[styles.event, styles.action]}
-              accessibilityRole="button"
-              onPress={() => setCursor(page.nextCursor ?? undefined)}
-            >
-              <Text style={styles.text}>Загрузить ещё</Text>
-            </Pressable>
-          ) : null
-        }
-      />
+                </Text>
+              </View>
+            )
+          }
+          ListFooterComponent={
+            error ? (
+              <View style={styles.event}>
+                <Text style={styles.error}>{error}</Text>
+                <Pressable
+                  style={styles.action}
+                  accessibilityRole="button"
+                  onPress={() => setPageAttempt((value) => value + 1)}
+                >
+                  <Text style={styles.text}>Повторить</Text>
+                </Pressable>
+              </View>
+            ) : loading && cursor ? (
+              <ActivityIndicator />
+            ) : null
+          }
+        />
+        {!refreshing && <PullIndicator scrollY={scrollY} top={headerHeight} />}
+        <TopicDropdown
+          top={headerHeight}
+          open={topicsOpen}
+          reduceMotion={reduceMotion}
+          onClose={() => setTopicsOpen(false)}
+        >
+          <ScrollView
+            style={{ maxHeight: height * 0.4 }}
+            keyboardShouldPersistTaps="handled"
+          >
+            {topicRow(undefined, 'Все события')}
+            {sortedTopics.map(({ id, text }) => topicRow(id, text))}
+          </ScrollView>
+          {sidebarLoading && (
+            <Text style={styles.status} accessibilityLiveRegion="polite">
+              Обновление тем…
+            </Text>
+          )}
+          {sidebarFailed && (
+            <Text style={styles.error} onPress={refresh}>
+              Не удалось обновить отметки новых событий. Повторить
+            </Text>
+          )}
+          {topicsFailed && (
+            <Text style={styles.error} onPress={refresh}>
+              Не удалось загрузить темы. Повторить
+            </Text>
+          )}
+        </TopicDropdown>
+      </View>
       {workerOpen && (
         <WorkerStatus
           apiFetch={apiFetch}
@@ -453,32 +603,116 @@ export function MobileFeed({
   );
 }
 
-function useUnseenIds(sidebar?: FeedSidebar) {
-  const [index, setIndex] = useState<{
-    ids: Set<string>;
-    unread: Set<string>;
-  }>();
+function PullIndicator({
+  scrollY,
+  top,
+}: {
+  scrollY: Animated.Value;
+  top: number;
+}) {
+  const opacity = scrollY.interpolate({
+    inputRange: [-32, -12],
+    outputRange: [1, 0],
+    extrapolate: 'clamp',
+  });
+  const translateY = scrollY.interpolate({
+    inputRange: [-88, 0],
+    outputRange: [32, -12],
+    extrapolate: 'clamp',
+  });
+  const rotate = scrollY.interpolate({
+    inputRange: [-88, 0],
+    outputRange: ['360deg', '0deg'],
+    extrapolate: 'clamp',
+  });
+
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[
+        styles.pullIndicator,
+        { top, opacity, transform: [{ translateY }] },
+      ]}
+    >
+      <Animated.View style={{ transform: [{ rotate }] }}>
+        <Icon name="refresh" color="#22c55e" size={28} />
+      </Animated.View>
+    </Animated.View>
+  );
+}
+
+function TopicDropdown({
+  children,
+  open,
+  top,
+  reduceMotion,
+  onClose,
+}: {
+  children: ReactNode;
+  open: boolean;
+  top: number;
+  reduceMotion: boolean;
+  onClose: () => void;
+}) {
+  const [progress] = useState(() => new Animated.Value(0));
+  const [visible, setVisible] = useState(false);
   useEffect(() => {
-    if (!sidebar) return;
-    setIndex((previous) => {
-      const ids = new Set(previous?.ids);
-      const unread = new Set(previous?.unread);
-      for (const { id } of sidebar.events) {
-        if (previous && !ids.has(id)) unread.add(id);
-        ids.add(id);
-      }
-      return { ids, unread };
+    if (reduceMotion) {
+      progress.setValue(open ? 1 : 0);
+      setVisible(false);
+      return;
+    }
+    if (open) setVisible(true);
+    const animation = Animated.timing(progress, {
+      toValue: open ? 1 : 0,
+      duration: 200,
+      easing: open ? Easing.out(Easing.quad) : Easing.in(Easing.quad),
+      useNativeDriver: true,
     });
-  }, [sidebar]);
-  function markRead(ids: string[]) {
-    setIndex((previous) => {
-      if (!previous) return previous;
-      const unread = new Set(previous.unread);
-      for (const id of ids) unread.delete(id);
-      return { ids: previous.ids, unread };
+    animation.start(({ finished }) => {
+      if (finished && !open) setVisible(false);
     });
+    return () => animation.stop();
+  }, [open, progress, reduceMotion]);
+
+  if (!open && (reduceMotion || !visible)) return null;
+
+  const translateY = progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [8, 0],
+  });
+
+  return (
+    <View
+      style={[styles.dropdownOverlay, { top }]}
+      pointerEvents={open ? 'auto' : 'none'}
+      accessibilityElementsHidden={!open}
+      importantForAccessibility={open ? 'auto' : 'no-hide-descendants'}
+    >
+      <Pressable
+        style={StyleSheet.absoluteFill}
+        accessibilityRole="button"
+        accessibilityLabel="Закрыть список тем"
+        onPress={onClose}
+      />
+      <Animated.View
+        style={[
+          styles.topicDropdown,
+          !reduceMotion && { opacity: progress, transform: [{ translateY }] },
+        ]}
+      >
+        {children}
+      </Animated.View>
+    </View>
+  );
+}
+
+function readIndex(file: File) {
+  try {
+    return file.exists ? deserializeFeedIndex(file.textSync()) : undefined;
+  } catch {
+    return undefined;
   }
-  return [index?.unread ?? new Set<string>(), markRead] as const;
 }
 
 function showError(cause: unknown) {
@@ -490,7 +724,17 @@ function showError(cause: unknown) {
 
 const styles = StyleSheet.create({
   list: { flex: 1 },
+  body: { flex: 1, overflow: 'hidden' },
+  pullIndicator: {
+    position: 'absolute',
+    alignSelf: 'center',
+  },
   sidebar: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 2,
     backgroundColor: '#181818',
     paddingHorizontal: 14,
     paddingVertical: 8,
@@ -498,19 +742,29 @@ const styles = StyleSheet.create({
     borderColor: '#383838',
   },
   brandRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  brand: { color: '#f5f5f5', fontFamily: fonts.bold, fontSize: fontSizes.body },
-  sidebarHeading: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: 8,
-    paddingHorizontal: 4,
+  brand: {
+    color: '#f5f5f5',
+    fontFamily: fonts.bold,
+    fontSize: fontSizes.body,
+    flexShrink: 1,
   },
-  sidebarLabel: {
-    color: '#b3b3b3',
-    fontFamily: fonts.semibold,
-    fontSize: fontSizes.label,
+  dropdownOverlay: { ...StyleSheet.absoluteFillObject, zIndex: 1 },
+  topicDropdown: {
+    position: 'absolute',
+    top: 4,
+    right: 14,
+    width: '85%',
+    maxWidth: 320,
+    padding: 6,
+    borderRadius: 9,
+    borderWidth: 1,
+    borderColor: '#383838',
+    backgroundColor: '#1c1c1c',
+    shadowColor: '#000',
+    shadowOpacity: 0.35,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 6 },
   },
-  spacer: { flex: 1 },
   selector: {
     minHeight: 44,
     paddingHorizontal: 9,
@@ -519,7 +773,12 @@ const styles = StyleSheet.create({
     flexShrink: 1,
     gap: 6,
   },
-  topicSelector: { marginLeft: 'auto' },
+  topicControls: {
+    marginLeft: 'auto',
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  topicSelector: { paddingHorizontal: 0, flexShrink: 0 },
   selectorText: {
     color: '#c4c4c4',
     fontFamily: fonts.regular,
@@ -528,8 +787,7 @@ const styles = StyleSheet.create({
   },
   topicRow: {
     minHeight: 44,
-    paddingLeft: 24,
-    paddingRight: 12,
+    paddingHorizontal: 12,
     marginBottom: 4,
     flexDirection: 'row',
     alignItems: 'center',
@@ -544,13 +802,11 @@ const styles = StyleSheet.create({
   },
   active: { backgroundColor: '#273b2c' },
   green: { color: '#22c55e' },
-  dot: {
-    position: 'absolute',
-    left: 8,
-    width: 7,
-    height: 7,
-    backgroundColor: '#22c55e',
-    borderRadius: 4,
+  unreadCount: {
+    color: '#22c55e',
+    fontFamily: fonts.semibold,
+    fontSize: fontSizes.label,
+    fontVariant: ['tabular-nums'],
   },
   feedHeader: {
     paddingHorizontal: 14,
@@ -565,8 +821,13 @@ const styles = StyleSheet.create({
     marginBottom: 14,
     zIndex: 1,
   },
-  title: {
+  titleGroup: {
     flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  title: {
+    flexShrink: 1,
     color: '#f5f5f5',
     fontFamily: fonts.bold,
     fontSize: fontSizes.title,
@@ -603,13 +864,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     justifyContent: 'center',
   },
-  controls: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    justifyContent: 'flex-start',
-  },
-  actions: { flexDirection: 'row', marginLeft: 'auto' },
   text: {
     color: '#c4c4c4',
     fontFamily: fonts.regular,
@@ -621,8 +875,15 @@ const styles = StyleSheet.create({
     fontSize: fontSizes.label,
     paddingVertical: 8,
   },
+  status: {
+    color: '#b3b3b3',
+    fontFamily: fonts.regular,
+    fontSize: fontSizes.caption,
+    paddingVertical: 8,
+  },
   event: { marginHorizontal: 14 },
-  separator: { height: 10 },
+  separator: { height: eventGap },
+  skeletonList: { gap: eventGap },
   empty: {
     marginHorizontal: 14,
     alignItems: 'center',

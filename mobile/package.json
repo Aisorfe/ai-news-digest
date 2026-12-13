@@ -12,6 +12,7 @@
     "@expo-google-fonts/inter": "^0.4.3",
     "expo": "~55.0.0",
     "expo-constants": "~55.0.17",
+    "expo-file-system": "~55.0.26",
     "expo-font": "~55.0.8",
     "react": "19.2.0",
     "react-native": "~0.83.0",

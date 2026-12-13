@@ -107,6 +107,24 @@ export function EventCard({
   );
 }
 
+export const eventCardSkeletonHeight = 142;
+
+export function EventCardSkeleton() {
+  return (
+    <View style={[styles.card, styles.skeletonCard]}>
+      <View style={styles.meta}>
+        <View style={[styles.skeletonBlock, styles.skeletonTag]} />
+        <View style={[styles.skeletonBlock, styles.skeletonDate]} />
+      </View>
+      <View style={[styles.skeletonBlock, styles.skeletonTitle]} />
+      <View
+        style={[styles.skeletonBlock, styles.skeletonTitle, { width: '72%' }]}
+      />
+      <View style={[styles.skeletonBlock, styles.skeletonDetails]} />
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   card: {
     backgroundColor: '#1c1c1c',
@@ -116,6 +134,12 @@ const styles = StyleSheet.create({
     padding: 14,
   },
   unread: { borderColor: '#22c55e' },
+  skeletonCard: { height: eventCardSkeletonHeight, gap: 8 },
+  skeletonBlock: { backgroundColor: '#303030', borderRadius: 4 },
+  skeletonTag: { width: 84, height: 23 },
+  skeletonDate: { width: 64, height: 14 },
+  skeletonTitle: { height: 17 },
+  skeletonDetails: { width: 96, height: 13, marginTop: 6 },
   meta: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -134,8 +158,8 @@ const styles = StyleSheet.create({
   },
   tag: {
     fontFamily: fonts.regular,
-    backgroundColor: '#303030',
-    color: '#c4c4c4',
+    backgroundColor: 'rgba(34, 197, 94, 0.16)',
+    color: '#86efac',
     borderRadius: 4,
     paddingVertical: 2,
     paddingHorizontal: 6,

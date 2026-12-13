@@ -81,6 +81,7 @@ function SessionScreen({
         {authError && <Text style={styles.error}>{authError}</Text>}
         <MobileFeed
           key={subject}
+          subject={subject}
           apiFetch={apiFetch}
           onSignOut={signOut}
           name={user?.name || user?.email || 'Пользователь'}
