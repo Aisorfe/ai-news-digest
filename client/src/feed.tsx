@@ -9,6 +9,12 @@ import { EventHeading } from './event-heading';
 const showTopicSearch = false;
 
 type Sort = 'updated' | 'publishedAt' | 'articleCount';
+const sortLabels = {
+  updated: 'По обновлению',
+  publishedAt: 'По дате публикации',
+  articleCount: 'По числу статей',
+} satisfies Record<Sort, string>;
+
 type TopicSort = 'created' | 'events' | 'unread';
 
 function readFeedUnread(key: string) {
@@ -232,6 +238,8 @@ export function Feed() {
     initialPreferences?.topicId !== undefined,
   );
   const [newTopicOpen, setNewTopicOpen] = useState(false);
+  const [topicsOpen, setTopicsOpen] = useState(false);
+  const feedTitle = useRef<HTMLHeadingElement>(null);
   const [workerStatusOpen, setWorkerStatusOpen] = useState(false);
   const [topicToDelete, setTopicToDelete] = useState<Topic>();
   const [topics, setTopics] = useState<Topic[]>([]);
@@ -509,6 +517,10 @@ export function Feed() {
   const visibleEvents = currentPage?.events ?? [];
   const showSkeleton = !currentPage && !error;
   const selectTopic = (nextTopicId: string | undefined) => {
+    if (topicsOpen) {
+      setTopicsOpen(false);
+      feedTitle.current?.focus();
+    }
     if (nextTopicId === topicId) return;
     if (!error && currentPage) {
       const pending = pendingNewEvents.current.get(selectedTopicName);
@@ -525,8 +537,20 @@ export function Feed() {
         <div className="feed-brand">
           <img className="brand-icon" src="/favicon.svg" alt="" />
           <span>AI News Digest</span>
+          <button
+            type="button"
+            className="mobile-topics-toggle select-control"
+            aria-expanded={topicsOpen}
+            aria-controls="feed-topics"
+            onClick={() => setTopicsOpen((open) => !open)}
+          >
+            <span className="select-label">
+              {selectedTopic?.text ?? 'Все события'}
+            </span>
+            <UiIcon name="chevron" />
+          </button>
         </div>
-        <nav aria-label="Темы ленты">
+        <nav id="feed-topics" aria-label="Темы ленты" data-open={topicsOpen}>
           <div className="sidebar-heading">
             <div className="sidebar-topic-label">
               <span>Темы ({topics.length})</span>
@@ -635,7 +659,7 @@ export function Feed() {
       <main className="feed-content">
         <div className="feed-inner">
           <header className="feed-header">
-            <h1 className="feed-title">
+            <h1 ref={feedTitle} className="feed-title" tabIndex={-1}>
               {selectedTopic?.text ?? 'Все события'}
             </h1>
             <div className="feed-user">
@@ -688,15 +712,21 @@ export function Feed() {
                 />
                 <span>Только горячие</span>
               </label>
-              <div className="feed-sort">
+              <div className="feed-sort select-control">
+                <span className="select-label" aria-hidden="true">
+                  {sortLabels[sort]}
+                </span>
+                <UiIcon name="chevron" />
                 <select
                   aria-label="Сортировка событий"
                   value={sort}
                   onChange={(event) => setSort(event.target.value as Sort)}
                 >
-                  <option value="updated">По обновлению</option>
-                  <option value="publishedAt">По дате публикации</option>
-                  <option value="articleCount">По числу статей</option>
+                  {Object.entries(sortLabels).map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
                 </select>
               </div>
               <button
