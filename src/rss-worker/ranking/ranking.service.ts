@@ -57,7 +57,6 @@ export class RankingService implements BeforeApplicationShutdown {
           .select({
             id: topics.id,
             text: topics.topicText,
-            matchCriteria: topics.matchCriteria,
           })
           .from(topics)
           .where(
@@ -80,8 +79,6 @@ export class RankingService implements BeforeApplicationShutdown {
           .selectDistinct({
             id: articles.id,
             title: articles.title,
-            source: articles.publisher,
-            publishedAt: articles.publishedAt,
             hasSummary: sql<boolean>`coalesce(btrim(${articles.summaryStandard}) <> '', false) AND ${articles.processingStatus} = 'processed'`,
           })
           .from(topicSearchQueries)
@@ -141,19 +138,15 @@ export class RankingService implements BeforeApplicationShutdown {
                       },
                       {
                         role: 'user',
-                        content: JSON.stringify({
-                          topic: topic.text,
-                          matchCriteria: topic.matchCriteria,
-                          limit,
-                          articles: candidates.map(
-                            ({ id, title, source, publishedAt }) => ({
-                              id,
-                              title,
-                              source,
-                              publishedAt,
-                            }),
+                        content: [
+                          `Topic: ${topic.text.replace(/\s+/g, ' ').trim()}`,
+                          `Limit: ${limit}`,
+                          '',
+                          ...candidates.map(
+                            ({ title }, index) =>
+                              `${index + 1}. ${title.replace(/\s+/g, ' ').trim()}`,
                           ),
-                        }),
+                        ].join('\n'),
                       },
                     ],
                   },
@@ -221,18 +214,23 @@ export function validateRanking(
   candidateIds: string[],
   limit: number,
 ): Set<string> {
-  const ids =
-    result && typeof result === 'object' && 'rankedArticleIds' in result
-      ? result.rankedArticleIds
+  const numbers =
+    result && typeof result === 'object' && 'rankedArticleNumbers' in result
+      ? result.rankedArticleNumbers
       : undefined;
-  const allowed = new Set(candidateIds);
   if (
-    !Array.isArray(ids) ||
-    ids.length > limit ||
-    ids.some((id: unknown) => typeof id !== 'string' || !allowed.has(id)) ||
-    new Set(ids).size !== ids.length
+    !Array.isArray(numbers) ||
+    numbers.length > limit ||
+    numbers.some(
+      (number: unknown) =>
+        typeof number !== 'number' ||
+        !Number.isInteger(number) ||
+        number < 1 ||
+        number > candidateIds.length,
+    ) ||
+    new Set(numbers).size !== numbers.length
   ) {
-    throw new Error('Invalid rankedArticleIds');
+    throw new Error('Invalid rankedArticleNumbers');
   }
-  return new Set(ids);
+  return new Set(numbers.map((number: number) => candidateIds[number - 1]));
 }

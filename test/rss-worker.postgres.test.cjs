@@ -62,15 +62,25 @@ Logger.overrideLogger(false);
 const denied = (error) =>
   ['EPERM', 'EACCES'].includes(error.code) || error.errors?.some(denied);
 
-test('article ranking accepts empty results and rejects duplicates, unknown IDs and excess IDs', () => {
+test('article ranking maps numbers to IDs and rejects invalid selections', () => {
   const ids = ['a', 'b', 'c'];
-  assert.deepEqual([...validateRanking({ rankedArticleIds: [] }, ids, 2)], []);
   assert.deepEqual(
-    [...validateRanking({ rankedArticleIds: ['b', 'a'] }, ids, 2)],
+    [...validateRanking({ rankedArticleNumbers: [] }, ids, 2)],
+    [],
+  );
+  assert.deepEqual(
+    [...validateRanking({ rankedArticleNumbers: [2, 1] }, ids, 2)],
     ['b', 'a'],
   );
-  for (const rankedArticleIds of [['a', 'a'], ['unknown'], ['a', 'b', 'c']]) {
-    assert.throws(() => validateRanking({ rankedArticleIds }, ids, 2));
+  for (const rankedArticleNumbers of [
+    [1, 1],
+    [0],
+    [4],
+    [1.5],
+    ['1'],
+    [1, 2, 3],
+  ]) {
+    assert.throws(() => validateRanking({ rankedArticleNumbers }, ids, 2));
   }
 });
 
@@ -805,12 +815,15 @@ test(
             database,
           );
           const requests = [];
-          let secondResponse = [selected, selected];
+          let rejectSecondResponse = true;
           const from = new Date();
           ranking.client = {
             completeJson: async ({ messages }, onCompletion) => {
-              const payload = JSON.parse(messages[1].content);
-              requests.push(payload);
+              const [topicLine, limitLine, separator, ...headlines] =
+                messages[1].content.split('\n');
+              assert.equal(separator, '');
+              const topic = topicLine.replace(/^Topic: /, '');
+              requests.push({ topic, limitLine, headlines });
               onCompletion({
                 model: 'test-model',
                 usage: {
@@ -819,9 +832,13 @@ test(
                   total_tokens: 12,
                 },
               });
+              const number =
+                headlines.findIndex((line) => /\. Selected$/.test(line)) + 1;
               return {
-                rankedArticleIds:
-                  payload.topic === 'first' ? [selected] : secondResponse,
+                rankedArticleNumbers:
+                  topic === 'second' && rejectSecondResponse
+                    ? [number, number]
+                    : [number],
               };
             },
           };
@@ -839,12 +856,15 @@ test(
             'second',
           ]);
           for (const request of requests) {
-            assert.equal(request.limit, 2);
+            assert.equal(request.limitLine, 'Limit: 2');
+            const titles =
+              selected < rejected
+                ? ['Selected', 'Rejected']
+                : ['Rejected', 'Selected'];
             assert.deepEqual(
-              new Set(request.articles.map(({ id }) => id)),
-              new Set([selected, rejected]),
+              request.headlines,
+              titles.map((title, index) => `${index + 1}. ${title}`),
             );
-            assert.equal(request.articles.length, 2);
           }
 
           const claims = await processing.claim(10, 300000, true);
@@ -867,7 +887,7 @@ test(
           );
           assert.equal((await matching.findPending(10)).length, 2);
 
-          secondResponse = [selected];
+          rejectSecondResponse = false;
           await pool.query('UPDATE topics SET next_article_ranking_at = now()');
           assert.equal(await ranking.rankNextTopic(), true);
           assert.equal(await ranking.rankNextTopic(), true);
