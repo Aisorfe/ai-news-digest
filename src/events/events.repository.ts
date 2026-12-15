@@ -79,11 +79,14 @@ export class EventsRepository {
     const matches = (filterTopicId?: string, ids = false) =>
       this.matchingTopics(user.id, filterTopicId, ids);
     const names = sql<string[]>`ARRAY${matches()}`;
+    const count = sql`(SELECT count(*) FROM ${eventArticles} WHERE ${eventArticles.eventId} = ${events.id})`;
+    const isHot = sql<boolean>`${count} >= 5`;
     if (options && 'sidebar' in options) {
       const index = await db
         .select({
           id: events.id,
           topics: names,
+          isHot,
           topicIds: sql<string[]>`ARRAY${matches(undefined, true)}`,
           readAt: userEventReads.readAt,
         })
@@ -105,7 +108,6 @@ export class EventsRepository {
     let nextCursor: string | null = null;
     let pageIds: string[] | undefined;
     if (options && 'limit' in options) {
-      const count = sql`(SELECT count(*) FROM ${eventArticles} WHERE ${eventArticles.eventId} = ${events.id})`;
       const updated = sql`extract(epoch from ${events.lastMaterialUpdateAt})`;
       const rank =
         sort === FeedSort.ArticleCount
@@ -126,7 +128,7 @@ export class EventsRepository {
         .where(
           and(
             condition,
-            options.hotOnly ? sql`${count} >= 5` : undefined,
+            options.hotOnly ? isHot : undefined,
             cursor
               ? sql`((${rank}, ${updated}) < (${cursor.rank}::numeric, ${cursor.updated}::numeric)
           OR ((${rank}, ${updated}) = (${cursor.rank}::numeric, ${cursor.updated}::numeric) AND ${events.id} > ${cursor.id}::uuid))`

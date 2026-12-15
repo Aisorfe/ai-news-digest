@@ -35,7 +35,6 @@ export function EventCard({
               🔥
             </Text>
           )}
-          {unread && <Text style={[styles.tag, styles.newTag]}>Новое</Text>}
           {event.topics.map((topic) => (
             <Text style={styles.tag} key={topic}>
               {topic}
@@ -46,7 +45,11 @@ export function EventCard({
           {dateFormat.format(getEventDate(event))}
         </Text>
       </View>
-      <Text accessibilityRole="header" style={styles.title}>
+      <Text
+        accessibilityRole="header"
+        accessibilityHint={unread ? 'Непрочитанное событие' : undefined}
+        style={styles.title}
+      >
         {event.summaryShort?.trim() || event.title}
       </Text>
       {!!event.summaryStandard?.trim() && (
@@ -168,7 +171,6 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   hotMark: { fontSize: fontSizes.label },
-  newTag: { backgroundColor: '#22c55e', color: '#102016' },
   title: {
     color: '#f5f5f5',
     fontFamily: fonts.bold,

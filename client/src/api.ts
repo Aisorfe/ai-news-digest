@@ -43,7 +43,7 @@ export type FeedPage = { events: FeedEvent[]; nextCursor: string | null };
 export type FeedSidebar = {
   total: number;
   counts: Record<string, number>;
-  events: Pick<FeedEvent, 'id' | 'topics' | 'readAt'>[];
+  events: (Pick<FeedEvent, 'id' | 'topics' | 'readAt'> & { isHot?: boolean })[];
 };
 
 export type Sort = 'updated' | 'publishedAt' | 'articleCount';

@@ -324,10 +324,12 @@ export function MobileFeed({
   for (const { id, readAt } of page?.events ?? []) {
     if (readAt != null) readIds.add(id);
   }
-  const { byTopic: unreadCounts, total: totalUnread } = countUnreadEvents(
-    sidebar?.events,
-    readIds,
-  );
+  const {
+    byTopic: unreadCounts,
+    total: totalUnread,
+    hotTopics,
+    hasHotUnread,
+  } = countUnreadEvents(sidebar?.events, readIds);
   const onViewableItemsChanged = useCallback(
     ({ viewableItems }: { viewableItems: ViewToken<FeedEvent>[] }) => {
       setViewableIndices(
@@ -390,6 +392,19 @@ export function MobileFeed({
     ]);
   }
 
+  function confirmScopeRead(id?: string) {
+    Alert.alert(
+      id === undefined
+        ? 'Отметить все события как прочитанные?'
+        : 'Отметить все события темы как прочитанные?',
+      undefined,
+      [
+        { text: 'Нет', style: 'cancel' },
+        { text: 'Да', onPress: () => void markScopeRead(id) },
+      ],
+    );
+  }
+
   async function markScopeRead(id?: string) {
     if (bulkReadRequest.current) return;
     const controller = new AbortController();
@@ -413,6 +428,7 @@ export function MobileFeed({
     const marking = markingFeed === (id ?? null);
     const unreadCount =
       id === undefined ? totalUnread : (unreadCounts.get(text) ?? 0);
+    const hasHot = id === undefined ? hasHotUnread : hotTopics.has(text);
     const showReadButton = marking || unreadCount > 0;
     return (
       <View
@@ -427,7 +443,7 @@ export function MobileFeed({
           accessibilityRole="button"
           accessibilityLabel={
             unreadCount > 0
-              ? `${text}. Непрочитанных событий: ${unreadCount}`
+              ? `${text}. Непрочитанных событий: ${unreadCount}${hasHot ? '. Есть горячие' : ''}`
               : text
           }
           accessibilityState={{ selected: active }}
@@ -440,7 +456,7 @@ export function MobileFeed({
             {text}
           </Text>
           {unreadCount > 0 && (
-            <Text style={styles.unreadCount}>{unreadCount}</Text>
+            <UnreadIndicator count={unreadCount} hot={hasHot} />
           )}
         </Pressable>
         {showReadButton && (
@@ -457,7 +473,7 @@ export function MobileFeed({
               disabled: markingFeed !== undefined,
             }}
             disabled={markingFeed !== undefined}
-            onPress={() => void markScopeRead(id)}
+            onPress={() => confirmScopeRead(id)}
           >
             {marking ? (
               <ActivityIndicator size="small" color="#22c55e" />
@@ -551,7 +567,7 @@ export function MobileFeed({
                 accessibilityRole="button"
                 accessibilityLabel={
                   totalUnread > 0
-                    ? `Мои темы. Выбрано: ${title}. Всего непрочитанных событий: ${totalUnread}`
+                    ? `Мои темы. Выбрано: ${title}. Всего непрочитанных событий: ${totalUnread}${hasHotUnread ? '. Есть горячие' : ''}`
                     : `Мои темы. Выбрано: ${title}`
                 }
                 accessibilityState={{ expanded: topicsOpen }}
@@ -564,7 +580,7 @@ export function MobileFeed({
                   Мои темы
                 </Text>
                 {totalUnread > 0 && (
-                  <Text style={styles.unreadCount}>{totalUnread}</Text>
+                  <UnreadIndicator count={totalUnread} hot={hasHotUnread} />
                 )}
                 <Icon name="chevron" size={16} flipped={topicsOpen} />
               </Pressable>
@@ -735,6 +751,15 @@ export function MobileFeed({
         />
       )}
     </>
+  );
+}
+
+function UnreadIndicator({ count, hot }: { count: number; hot: boolean }) {
+  return (
+    <View style={styles.unreadIndicator}>
+      {hot && <Icon name="flame" size={14} color="#22c55e" filled />}
+      <Text style={styles.unreadCount}>{count}</Text>
+    </View>
   );
 }
 
@@ -989,6 +1014,7 @@ const styles = StyleSheet.create({
   },
   active: { backgroundColor: '#273b2c' },
   green: { color: '#22c55e' },
+  unreadIndicator: { flexDirection: 'row', alignItems: 'center', gap: 3 },
   unreadCount: {
     color: '#22c55e',
     fontFamily: fonts.semibold,

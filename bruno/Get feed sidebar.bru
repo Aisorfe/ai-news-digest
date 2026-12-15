@@ -13,3 +13,13 @@ get {
 auth:bearer {
   token: {{token}}
 }
+
+tests {
+  test("Sidebar events report whether they are hot", function () {
+    const { events } = res.getBody();
+    expect(events).to.be.an("array");
+    for (const event of events) {
+      expect(event.isHot).to.be.a("boolean");
+    }
+  });
+}
