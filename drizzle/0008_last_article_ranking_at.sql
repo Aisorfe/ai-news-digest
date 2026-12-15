@@ -1,0 +1,1 @@
+ALTER TABLE "topics" ADD COLUMN "last_article_ranking_at" timestamp with time zone;

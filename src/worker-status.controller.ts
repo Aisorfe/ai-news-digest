@@ -6,10 +6,13 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { sql } from 'drizzle-orm';
+import { ConfigService } from '@nestjs/config';
+import { and, eq, sql } from 'drizzle-orm';
 import { open } from 'node:fs/promises';
-import { AuthGuard } from './auth/auth';
+import { AuthGuard, CurrentUser } from './auth/auth';
+import type { AuthenticatedUser } from './auth/authenticated-user';
 import { DatabaseService } from './database/database.service';
+import { topics, users, userTopics } from './database/schema';
 import { readWorkerLlmUsage } from './worker-llm-usage';
 
 type RssStatusRow = {
@@ -82,15 +85,27 @@ function parsePeriod(from: unknown, to: unknown) {
 @Controller('worker/status')
 @UseGuards(AuthGuard)
 export class WorkerStatusController {
-  constructor(private readonly database: DatabaseService) {}
+  constructor(
+    private readonly database: DatabaseService,
+    private readonly config: ConfigService,
+  ) {}
 
   @Get()
   @Header('Cache-Control', 'no-store')
-  async status(@Query('from') from?: string, @Query('to') to?: string) {
+  async status(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
     const period = parsePeriod(from, to);
-    const [activity, rss, articles, llmUsage] = await Promise.all([
-      readWorkerActivity(),
-      this.database.db.execute<RssStatusRow>(sql`
+    const rankingFlag = this.config.get<boolean | string>(
+      'RSS_ARTICLE_RANKING_ENABLED',
+    );
+    const rankingEnabled = rankingFlag === true || rankingFlag === 'true';
+    const [activity, rss, articles, rankingTopics, llmUsage] =
+      await Promise.all([
+        readWorkerActivity(),
+        this.database.db.execute<RssStatusRow>(sql`
         SELECT q.source,
           count(*) FILTER (WHERE q.active)::int AS "activeQueries",
           count(*) FILTER (WHERE q.active AND q.next_poll_at <= now())::int AS "dueQueries",
@@ -111,14 +126,31 @@ export class WorkerStatusController {
         GROUP BY q.source
         ORDER BY q.source
       `),
-      this.database.db.execute<{ status: string; count: number }>(sql`
+        this.database.db.execute<{ status: string; count: number }>(sql`
         SELECT processing_status AS status, count(*)::int AS count
         FROM articles GROUP BY processing_status
       `),
-      period
-        ? readWorkerLlmUsage(this.database.db, period.start, period.end)
-        : undefined,
-    ]);
+        this.database.db
+          .select({
+            topicId: topics.id,
+            topic: topics.topicText,
+            lastRankedAt: topics.lastArticleRankingAt,
+            nextRankingAt: topics.nextArticleRankingAt,
+          })
+          .from(users)
+          .innerJoin(userTopics, eq(userTopics.userId, users.id))
+          .innerJoin(topics, eq(topics.id, userTopics.topicId))
+          .where(
+            and(
+              eq(users.authIssuer, user.iss),
+              eq(users.authSubject, user.sub),
+            ),
+          )
+          .orderBy(topics.topicText, topics.id),
+        period
+          ? readWorkerLlmUsage(this.database.db, period.start, period.end)
+          : undefined,
+      ]);
 
     return {
       checkedAt: new Date().toISOString(),
@@ -139,6 +171,13 @@ export class WorkerStatusController {
         ...Object.fromEntries(
           articles.rows.map(({ status, count }) => [status, count]),
         ),
+      },
+      ranking: {
+        enabled: rankingEnabled,
+        topics: rankingTopics.map(({ nextRankingAt, ...topic }) => ({
+          ...topic,
+          nextRankingAt: rankingEnabled ? nextRankingAt : null,
+        })),
       },
       ...(llmUsage && { llmUsage }),
     };

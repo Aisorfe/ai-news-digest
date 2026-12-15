@@ -207,6 +207,7 @@ test(
         '0005_topic_article_rankings.sql',
         '0006_llm_usage.sql',
         '0007_all_llm_usage_stages.sql',
+        '0008_last_article_ranking_at.sql',
       ]) {
         await pool.query(
           readFileSync(
@@ -887,6 +888,35 @@ test(
           );
           assert.equal((await matching.findPending(10)).length, 2);
 
+          const [[firstUser], [secondUser]] = await Promise.all(
+            [first, second].map(
+              async (topicId) =>
+                (
+                  await pool.query(
+                    'SELECT auth_issuer AS iss, auth_subject AS sub FROM users JOIN user_topics ON users.id = user_topics.user_id WHERE topic_id = $1',
+                    [topicId],
+                  )
+                ).rows,
+            ),
+          );
+          const status = new WorkerStatusController(
+            database,
+            new ConfigService({ RSS_ARTICLE_RANKING_ENABLED: 'true' }),
+          );
+          const firstRanking = (await status.status(firstUser)).ranking;
+          assert.equal(firstRanking.enabled, true);
+          assert.deepEqual(
+            firstRanking.topics.map(({ topicId }) => topicId),
+            [first],
+          );
+          const [firstTopic] = firstRanking.topics;
+          assert.ok(firstTopic.lastRankedAt instanceof Date);
+          assert.ok(firstTopic.nextRankingAt > firstTopic.lastRankedAt);
+          const [secondTopic] = (await status.status(secondUser)).ranking
+            .topics;
+          assert.equal(secondTopic.lastRankedAt, null);
+          assert.ok(secondTopic.nextRankingAt instanceof Date);
+
           rejectSecondResponse = false;
           await pool.query('UPDATE topics SET next_article_ranking_at = now()');
           assert.equal(await ranking.rankNextTopic(), true);
@@ -972,13 +1002,28 @@ test(
             database,
           ).embed('Summary');
 
-          const status = new WorkerStatusController(database);
+          const disabledStatus = new WorkerStatusController(
+            database,
+            new ConfigService(),
+          );
+          const disabledRanking = (await disabledStatus.status(firstUser))
+            .ranking;
+          assert.equal(disabledRanking.enabled, false);
+          assert.equal(disabledRanking.topics[0].nextRankingAt, null);
+          assert.deepEqual(
+            disabledRanking.topics[0].lastRankedAt,
+            firstTopic.lastRankedAt,
+          );
           const to = new Date(Date.now() + 1000).toISOString();
           await pool.query(
             "INSERT INTO llm_usage (requested_at, stage, total_tokens) VALUES ($1,'ranking',999),($2,'ranking',999)",
             [new Date(from.getTime() - 1), to],
           );
-          const { llmUsage } = await status.status(from.toISOString(), to);
+          const { llmUsage } = await status.status(
+            firstUser,
+            from.toISOString(),
+            to,
+          );
           assert.deepEqual(llmUsage.total, {
             calls: 8,
             callsWithoutUsage: 1,
@@ -998,10 +1043,13 @@ test(
           }
           assert.equal(llmUsage.byStage.embedding.totalTokens, 7);
           assert.equal(llmUsage.byStage.embedding.completionTokens, null);
-          assert.equal((await status.status()).llmUsage, undefined);
-          await assert.rejects(() => status.status(from.toISOString()), {
-            status: 400,
-          });
+          assert.equal((await status.status(firstUser)).llmUsage, undefined);
+          await assert.rejects(
+            () => status.status(firstUser, from.toISOString()),
+            {
+              status: 400,
+            },
+          );
         },
       );
 

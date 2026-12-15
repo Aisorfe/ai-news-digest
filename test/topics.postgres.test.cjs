@@ -95,6 +95,12 @@ test(
           'utf8',
         ).replaceAll('"public".', `"${schema}".`),
       );
+      await pool.query(
+        readFileSync(
+          path.join(__dirname, '../drizzle/0008_last_article_ranking_at.sql'),
+          'utf8',
+        ),
+      );
       const repository = new TopicsRepository({ db: drizzle(pool) });
       const users = new UsersService(
         new UsersRepository({ db: drizzle(pool) }),

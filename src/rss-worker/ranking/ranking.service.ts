@@ -183,6 +183,10 @@ export class RankingService implements BeforeApplicationShutdown {
         await tx
           .update(topics)
           .set({
+            lastArticleRankingAt:
+              outcome === 'success' && newCount > 0
+                ? sql`clock_timestamp()`
+                : undefined,
             nextArticleRankingAt: sql`clock_timestamp() + (${interval} * interval '1 millisecond')`,
           })
           .where(eq(topics.id, topic.id));

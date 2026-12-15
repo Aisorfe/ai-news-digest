@@ -58,6 +58,7 @@ export const topics = pgTable(
       .$type<Record<string, unknown>>()
       .notNull(),
     criteriaVersion: integer('criteria_version').notNull().default(1),
+    lastArticleRankingAt: timestamptz('last_article_ranking_at'),
     nextArticleRankingAt: timestamptz('next_article_ranking_at')
       .notNull()
       .defaultNow(),

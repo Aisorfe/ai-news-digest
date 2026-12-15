@@ -57,6 +57,13 @@
       "when": 1797357277610,
       "tag": "0007_all_llm_usage_stages",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797367395982,
+      "tag": "0008_last_article_ranking_at",
+      "breakpoints": true
     }
   ]
 }

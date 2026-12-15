@@ -13,3 +13,14 @@ get {
 auth:bearer {
   token: {{token}}
 }
+
+tests {
+  test("Returns the ranking schedule for the current user's topics", function () {
+    expect(res.status).to.equal(200);
+    expect(res.body.ranking.enabled).to.be.a("boolean");
+    expect(res.body.ranking.topics).to.be.an("array");
+    for (const topic of res.body.ranking.topics) {
+      expect(topic).to.have.keys("topicId", "topic", "lastRankedAt", "nextRankingAt");
+    }
+  });
+}
