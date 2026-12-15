@@ -23,6 +23,9 @@ importers:
       expo-font:
         specifier: ~55.0.8
         version: 55.0.8(expo@55.0.32)(react-native@0.83.10(@babel/core@7.29.19)(@types/react@19.2.18)(react@19.2.0))(react@19.2.0)
+      expo-splash-screen:
+        specifier: ~55.0.25
+        version: 55.0.25(expo@55.0.32)(typescript@5.9.3)
       react:
         specifier: 19.2.0
         version: 19.2.0
@@ -1423,6 +1426,11 @@ packages:
   expo-server@55.0.12:
     resolution: {integrity: sha512-yuNHbxobUKCXWn9Z/H+lgYk6heXEFub6q1h8Yo9kCLxgL2afluWZ/YylbtxgHgmFwDVUmi6milQYfL+wwQMlzw==}
     engines: {node: '>=20.16.0'}
+
+  expo-splash-screen@55.0.25:
+    resolution: {integrity: sha512-Jl3VPbNqbgGjXlkH93hi4Y4p6GB5DasLNbpL2Gb4kl8grujKaIGi4rXL25qYbYxIzefSlt96NqG9czanxxooPg==}
+    peerDependencies:
+      expo: '*'
 
   expo@55.0.32:
     resolution: {integrity: sha512-w0Y4tstI6+s67Icsrw8/EHnqLPJEtYAikQq2UlWLN0cSEWmQOD5KuxSwmJmNf+4m5aUuWKExwr4B9pw8vLnpHQ==}
@@ -4357,6 +4365,14 @@ snapshots:
       react-native: 0.83.10(@babel/core@7.29.19)(@types/react@19.2.18)(react@19.2.0)
 
   expo-server@55.0.12: {}
+
+  expo-splash-screen@55.0.25(expo@55.0.32)(typescript@5.9.3):
+    dependencies:
+      '@expo/prebuild-config': 55.0.22(expo@55.0.32)(typescript@5.9.3)
+      expo: 55.0.32(@babel/core@7.29.19)(@expo/dom-webview@55.0.6)(react-native@0.83.10(@babel/core@7.29.19)(@types/react@19.2.18)(react@19.2.0))(react@19.2.0)(typescript@5.9.3)
+    transitivePeerDependencies:
+      - supports-color
+      - typescript
 
   expo@55.0.32(@babel/core@7.29.19)(@expo/dom-webview@55.0.6)(react-native@0.83.10(@babel/core@7.29.19)(@types/react@19.2.18)(react@19.2.0))(react@19.2.0)(typescript@5.9.3):
     dependencies:

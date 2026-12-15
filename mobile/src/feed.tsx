@@ -2,6 +2,7 @@ import { File, Paths } from 'expo-file-system';
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -13,6 +14,7 @@ import {
   Animated,
   AppState,
   Easing,
+  Image,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -57,14 +59,18 @@ export function MobileFeed({
   apiFetch,
   onSignOut,
   name,
+  avatarUrl,
   subject,
 }: {
   apiFetch: ApiFetch;
   onSignOut: () => void;
   name: string;
+  avatarUrl?: string;
   subject: string;
 }) {
   const listRef = useRef<Animated.FlatList<FeedEvent>>(null);
+  const bodyRef = useRef<View>(null);
+  const titleRowRef = useRef<View>(null);
   const [scrollY] = useState(() => new Animated.Value(0));
   const [headerOffset] = useState(() => new Animated.Value(0));
   const [headerHeight, setHeaderHeight] = useState(0);
@@ -84,7 +90,8 @@ export function MobileFeed({
   }>(() => ({ index: readIndex(indexFile) }));
   const [sidebarFailed, setSidebarFailed] = useState(false);
   const [sidebarLoading, setSidebarLoading] = useState(true);
-  const [profileOpen, setProfileOpen] = useState(false);
+  const [profileMenuTop, setProfileMenuTop] = useState<number>();
+  const [failedAvatarUrl, setFailedAvatarUrl] = useState<string>();
   const [workerOpen, setWorkerOpen] = useState(false);
   const [savingTopic, setSavingTopic] = useState(false);
   const [topics, setTopics] = useState<Topic[]>([]);
@@ -381,7 +388,7 @@ export function MobileFeed({
 
   const feedHeader = (
     <View style={styles.feedHeader}>
-      <View style={styles.titleRow}>
+      <View ref={titleRowRef} style={styles.titleRow} collapsable={false}>
         <View style={styles.titleGroup}>
           <Text accessibilityRole="header" style={styles.title}>
             {title}
@@ -406,30 +413,38 @@ export function MobileFeed({
           style={styles.avatarButton}
           accessibilityRole="button"
           accessibilityLabel={name}
-          accessibilityState={{ expanded: profileOpen }}
-          onPress={() => setProfileOpen(!profileOpen)}
+          accessibilityState={{ expanded: profileMenuTop !== undefined }}
+          onPress={() => {
+            if (profileMenuTop !== undefined) {
+              setProfileMenuTop(undefined);
+            } else if (bodyRef.current) {
+              titleRowRef.current?.measureLayout(
+                bodyRef.current,
+                (_x, y, _width, height) => {
+                  setProfileMenuTop(y + height);
+                },
+              );
+            }
+          }}
         >
-          <Text style={styles.avatar}>{name.slice(0, 1).toUpperCase()}</Text>
+          {avatarUrl && avatarUrl !== failedAvatarUrl ? (
+            <Image
+              key={avatarUrl}
+              source={{ uri: avatarUrl }}
+              style={styles.avatarImage}
+              onError={() => setFailedAvatarUrl(avatarUrl)}
+            />
+          ) : (
+            <Text style={styles.avatar}>{name.slice(0, 1).toUpperCase()}</Text>
+          )}
         </Pressable>
-        {profileOpen && (
-          <Pressable
-            style={styles.logout}
-            accessibilityRole="button"
-            onPress={() => {
-              setProfileOpen(false);
-              onSignOut();
-            }}
-          >
-            <Text style={styles.text}>Выйти</Text>
-          </Pressable>
-        )}
       </View>
     </View>
   );
 
   return (
     <>
-      <View style={styles.body}>
+      <View ref={bodyRef} style={styles.body} collapsable={false}>
         <Animated.View
           style={[
             styles.sidebar,
@@ -456,7 +471,10 @@ export function MobileFeed({
                     : `Мои темы. Выбрано: ${title}`
                 }
                 accessibilityState={{ expanded: topicsOpen }}
-                onPress={() => setTopicsOpen((open) => !open)}
+                onPress={() => {
+                  setProfileMenuTop(undefined);
+                  setTopicsOpen((open) => !open);
+                }}
               >
                 <Text style={styles.selectorText} numberOfLines={1}>
                   Мои темы
@@ -505,6 +523,7 @@ export function MobileFeed({
           onEndReached={loadNextPage}
           onEndReachedThreshold={0.25}
           alwaysBounceVertical
+          onScrollBeginDrag={() => setProfileMenuTop(undefined)}
           onScroll={Animated.event(
             [{ nativeEvent: { contentOffset: { y: scrollY } } }],
             { useNativeDriver: true, listener: updateHeaderOnScroll },
@@ -513,7 +532,7 @@ export function MobileFeed({
           refreshControl={
             <RefreshControl
               progressViewOffset={headerHeight}
-              tintColor={refreshing ? '#22c55e' : 'transparent'}
+              tintColor="transparent"
               onRefresh={() => {
                 setRefreshing(true);
                 refresh();
@@ -562,7 +581,31 @@ export function MobileFeed({
             ) : null
           }
         />
-        {!refreshing && <PullIndicator scrollY={scrollY} top={headerHeight} />}
+        <PullIndicator
+          scrollY={scrollY}
+          top={headerHeight}
+          refreshing={refreshing}
+        />
+        {profileMenuTop !== undefined && (
+          <View style={styles.profileOverlay}>
+            <Pressable
+              style={StyleSheet.absoluteFill}
+              accessibilityRole="button"
+              accessibilityLabel="Закрыть меню профиля"
+              onPress={() => setProfileMenuTop(undefined)}
+            />
+            <Pressable
+              style={[styles.logout, { top: profileMenuTop + 8 }]}
+              accessibilityRole="button"
+              onPress={() => {
+                setProfileMenuTop(undefined);
+                onSignOut();
+              }}
+            >
+              <Text style={styles.text}>Выйти</Text>
+            </Pressable>
+          </View>
+        )}
         <TopicDropdown
           top={headerHeight}
           open={topicsOpen}
@@ -606,25 +649,72 @@ export function MobileFeed({
 function PullIndicator({
   scrollY,
   top,
+  refreshing,
 }: {
   scrollY: Animated.Value;
   top: number;
+  refreshing: boolean;
 }) {
-  const opacity = scrollY.interpolate({
-    inputRange: [-32, -12],
-    outputRange: [1, 0],
-    extrapolate: 'clamp',
-  });
-  const translateY = scrollY.interpolate({
-    inputRange: [-88, 0],
-    outputRange: [32, -12],
-    extrapolate: 'clamp',
-  });
-  const rotate = scrollY.interpolate({
-    inputRange: [-88, 0],
-    outputRange: ['360deg', '0deg'],
-    extrapolate: 'clamp',
-  });
+  const [refreshProgress] = useState(() => new Animated.Value(0));
+  const [spin] = useState(() => new Animated.Value(0));
+
+  useEffect(() => {
+    const transition = Animated.timing(refreshProgress, {
+      toValue: refreshing ? 1 : 0,
+      duration: 150,
+      useNativeDriver: true,
+      isInteraction: false,
+    });
+    transition.start();
+    if (!refreshing) return () => transition.stop();
+
+    const rotation = Animated.loop(
+      Animated.timing(spin, {
+        toValue: 1,
+        duration: 750,
+        easing: Easing.linear,
+        useNativeDriver: true,
+        isInteraction: false,
+      }),
+    );
+    rotation.start();
+    return () => {
+      transition.stop();
+      rotation.stop();
+    };
+  }, [refreshing, refreshProgress, spin]);
+
+  const { opacity, translateY, rotate } = useMemo(() => {
+    const pullOpacity = scrollY.interpolate({
+      inputRange: [-32, -12],
+      outputRange: [1, 0],
+      extrapolate: 'clamp',
+    });
+    const pullOffset = scrollY.interpolate({
+      inputRange: [-88, 0],
+      outputRange: [32, -12],
+      extrapolate: 'clamp',
+    });
+    const pullRotation = scrollY.interpolate({
+      inputRange: [-88, 0],
+      outputRange: [1, 0],
+      extrapolate: 'clamp',
+    });
+    const pullProgress = Animated.subtract(1, refreshProgress);
+    const opacity = Animated.add(
+      Animated.multiply(pullOpacity, pullProgress),
+      refreshProgress,
+    );
+    const translateY = Animated.add(
+      Animated.multiply(pullOffset, pullProgress),
+      Animated.multiply(20, refreshProgress),
+    );
+    const rotate = Animated.add(pullRotation, spin).interpolate({
+      inputRange: [0, 1],
+      outputRange: ['0deg', '360deg'],
+    });
+    return { opacity, translateY, rotate };
+  }, [scrollY, refreshProgress, spin]);
 
   return (
     <Animated.View
@@ -753,8 +843,8 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 4,
     right: 14,
-    width: '85%',
-    maxWidth: 320,
+    width: '75%',
+    maxWidth: 280,
     padding: 6,
     borderRadius: 9,
     borderWidth: 1,
@@ -782,7 +872,7 @@ const styles = StyleSheet.create({
   selectorText: {
     color: '#c4c4c4',
     fontFamily: fonts.regular,
-    fontSize: fontSizes.body,
+    fontSize: fontSizes.label,
     flexShrink: 1,
   },
   topicRow: {
@@ -798,7 +888,7 @@ const styles = StyleSheet.create({
     flex: 1,
     color: '#c4c4c4',
     fontFamily: fonts.regular,
-    fontSize: fontSizes.body,
+    fontSize: fontSizes.label,
   },
   active: { backgroundColor: '#273b2c' },
   green: { color: '#22c55e' },
@@ -819,7 +909,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 2,
     marginBottom: 14,
-    zIndex: 1,
   },
   titleGroup: {
     flex: 1,
@@ -852,10 +941,11 @@ const styles = StyleSheet.create({
     fontFamily: fonts.bold,
     fontSize: fontSizes.label,
   },
+  avatarImage: { width: 32, height: 32, borderRadius: 16 },
+  profileOverlay: { ...StyleSheet.absoluteFillObject, zIndex: 3 },
   logout: {
     position: 'absolute',
-    right: 0,
-    top: '100%',
+    right: 14,
     backgroundColor: '#262626',
     borderColor: '#383838',
     borderWidth: 1,

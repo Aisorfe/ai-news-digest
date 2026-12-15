@@ -17,7 +17,17 @@ module.exports = {
       'https://ai-digest-5844.duckdns.org/api',
     customScheme: scheme,
   },
-  plugins: domain
-    ? [['react-native-auth0', { domain, customScheme: scheme }]]
-    : [],
+  plugins: [
+    [
+      'expo-splash-screen',
+      {
+        backgroundColor: '#121212',
+        image: './assets/splash-icon.png',
+        imageWidth: 88,
+      },
+    ],
+    ...(domain
+      ? [['react-native-auth0', { domain, customScheme: scheme }]]
+      : []),
+  ],
 };

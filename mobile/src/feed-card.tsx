@@ -204,9 +204,10 @@ const styles = StyleSheet.create({
   summary: {
     color: '#bfbfbf',
     fontFamily: fonts.regular,
-    fontSize: fontSizes.body,
-    lineHeight: 26,
+    fontSize: fontSizes.label,
+    lineHeight: 23,
     marginTop: 9,
+    marginBottom: 8,
   },
   detailsControl: { marginTop: 6, paddingTop: 10, paddingBottom: 3 },
   sourcesControl: { marginTop: 2, paddingTop: 4, paddingBottom: 4 },

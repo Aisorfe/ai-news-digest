@@ -4,10 +4,24 @@ import { Inter_600SemiBold } from '@expo-google-fonts/inter/600SemiBold';
 import { Inter_700Bold } from '@expo-google-fonts/inter/700Bold';
 import { useFonts } from 'expo-font';
 import Constants from 'expo-constants';
+import * as SplashScreen from 'expo-splash-screen';
 import { useEffect, useMemo, useState } from 'react';
-import { Pressable, StatusBar, StyleSheet, Text, View } from 'react-native';
+import {
+  AccessibilityInfo,
+  Animated,
+  Easing,
+  Pressable,
+  StatusBar,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { Auth0Provider, useAuth0 } from 'react-native-auth0';
-import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import {
+  SafeAreaProvider,
+  SafeAreaView,
+  useSafeAreaInsets,
+} from 'react-native-safe-area-context';
 import { createApiFetch, ensureProfile } from '../../client/src/api';
 import { MobileFeed } from './feed';
 import { fonts, fontSizes } from './feed-ui';
@@ -21,6 +35,7 @@ type MobileConfig = {
 };
 
 const config: MobileConfig = Constants.expoConfig?.extra ?? {};
+void SplashScreen.preventAutoHideAsync().catch(() => undefined);
 
 function SessionScreen({
   audience,
@@ -44,6 +59,12 @@ function SessionScreen({
   const [attempt, setAttempt] = useState(0);
   const [authError, setAuthError] = useState<string>();
   const [working, setWorking] = useState(false);
+  const sessionLoading =
+    isLoading || (!!subject && profileReady !== subject && !profileError);
+
+  useEffect(() => {
+    if (!sessionLoading) SplashScreen.hide();
+  }, [sessionLoading]);
 
   useEffect(() => {
     setProfileReady(undefined);
@@ -75,7 +96,11 @@ function SessionScreen({
 
   const signOut = () => void runAuth(() => clearSession({}, { customScheme }));
 
-  if (subject && profileReady === subject && !isLoading) {
+  if (sessionLoading) {
+    return <LoadingSplash />;
+  }
+
+  if (subject && profileReady === subject) {
     return (
       <>
         {authError && <Text style={styles.error}>{authError}</Text>}
@@ -85,6 +110,12 @@ function SessionScreen({
           apiFetch={apiFetch}
           onSignOut={signOut}
           name={user?.name || user?.email || 'Пользователь'}
+          avatarUrl={
+            subject.startsWith('google-oauth2|') &&
+            user?.picture?.startsWith('https://')
+              ? user.picture
+              : undefined
+          }
         />
       </>
     );
@@ -93,9 +124,7 @@ function SessionScreen({
   return (
     <View style={styles.center}>
       <Text style={styles.title}>AI News Digest</Text>
-      {isLoading || (subject && !profileError) ? (
-        <Text style={styles.text}>Загрузка…</Text>
-      ) : subject ? (
+      {subject ? (
         <>
           <Text style={styles.error}>{profileError}</Text>
           <AuthButton
@@ -119,6 +148,70 @@ function SessionScreen({
         />
       )}
       {authError && <Text style={styles.error}>{authError}</Text>}
+    </View>
+  );
+}
+
+function LoadingSplash() {
+  const { top } = useSafeAreaInsets();
+  const [scale] = useState(() => new Animated.Value(1));
+  const [imageReady, setImageReady] = useState(false);
+  const [reduceMotion, setReduceMotion] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    const subscription = AccessibilityInfo.addEventListener(
+      'reduceMotionChanged',
+      setReduceMotion,
+    );
+    void AccessibilityInfo.isReduceMotionEnabled().then(
+      (enabled) => {
+        if (active) setReduceMotion(enabled);
+      },
+      () => undefined,
+    );
+    return () => {
+      active = false;
+      subscription.remove();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!imageReady || reduceMotion) return;
+    const timing = {
+      duration: 850,
+      easing: Easing.inOut(Easing.sin),
+      useNativeDriver: true,
+      isInteraction: false,
+    };
+    const pulse = Animated.loop(
+      Animated.sequence([
+        Animated.timing(scale, { ...timing, toValue: 1.05 }),
+        Animated.timing(scale, { ...timing, toValue: 1 }),
+      ]),
+    );
+    pulse.start();
+    return () => {
+      pulse.stop();
+      scale.setValue(1);
+    };
+  }, [imageReady, reduceMotion, scale]);
+
+  return (
+    <View
+      style={[styles.splash, { marginTop: -top }]}
+      accessible
+      accessibilityLabel="Загрузка приложения"
+      accessibilityState={{ busy: true }}
+    >
+      <Animated.Image
+        source={require('../assets/splash-icon.png')}
+        style={[styles.splashIcon, { transform: [{ scale }] }]}
+        onLoadEnd={() => {
+          SplashScreen.hide();
+          setImageReady(true);
+        }}
+      />
     </View>
   );
 }
@@ -152,14 +245,24 @@ function message(cause: unknown) {
 }
 
 export function App() {
+  const { domain, clientId, audience, apiBaseUrl, customScheme } = config;
+  const configured = !!(
+    domain &&
+    clientId &&
+    audience &&
+    apiBaseUrl &&
+    customScheme
+  );
   const [fontsLoaded, fontError] = useFonts({
     Inter_400Regular,
     Inter_500Medium,
     Inter_600SemiBold,
     Inter_700Bold,
   });
+  useEffect(() => {
+    if (!configured && (fontsLoaded || fontError)) SplashScreen.hide();
+  }, [configured, fontsLoaded, fontError]);
   if (!fontsLoaded && !fontError) return <View style={styles.screen} />;
-  const { domain, clientId, audience, apiBaseUrl, customScheme } = config;
   return (
     <SafeAreaProvider>
       <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
@@ -185,6 +288,8 @@ export function App() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#121212' },
+  splash: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  splashIcon: { width: 88, height: 88 },
   center: { flex: 1, justifyContent: 'center', padding: 24, gap: 12 },
   title: {
     color: '#f5f5f5',
