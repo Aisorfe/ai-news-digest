@@ -13,6 +13,7 @@ import {
 } from '../../database/schema';
 import { RouterAiLlmClient } from '../../llm/routerai-llm.client';
 import { trackLlmCall } from '../../llm/llm-usage';
+import { TOPIC_RANKING_WAIT_FOR_RSS_MS } from '../../topics/ranking-schedule';
 import { ARTICLE_RANKING_SYSTEM_PROMPT } from './ranking.prompt';
 import { rssWorkerSettings } from '../rss-worker.config';
 
@@ -173,13 +174,12 @@ export class RankingService implements BeforeApplicationShutdown {
           }
         }
 
-        const interval =
-          outcome === 'success'
-            ? this.settings.RSS_ARTICLE_RANKING_INTERVAL_MS
-            : Math.min(
-                this.settings.RSS_RETRY_BASE_MS,
-                this.settings.RSS_ARTICLE_RANKING_INTERVAL_MS,
-              );
+        let interval = this.settings.RSS_ARTICLE_RANKING_INTERVAL_MS;
+        if (outcome === 'failed') {
+          interval = Math.min(interval, this.settings.RSS_RETRY_BASE_MS);
+        } else if (newCount === 0) {
+          interval = Math.min(interval, TOPIC_RANKING_WAIT_FOR_RSS_MS);
+        }
         await tx
           .update(topics)
           .set({

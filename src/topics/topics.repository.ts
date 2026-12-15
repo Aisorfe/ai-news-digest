@@ -1,5 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { and, asc, eq, exists } from 'drizzle-orm';
+import { and, asc, eq, exists, sql } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service';
 import {
   users,
@@ -10,6 +10,7 @@ import {
 } from '../database/schema';
 import type { AuthenticatedUser } from '../auth/authenticated-user';
 import type { TopicPlan } from './topics.types';
+import { TOPIC_RANKING_WAIT_FOR_RSS_MS } from './ranking-schedule';
 
 type Reader = Pick<DatabaseService['db'], 'select'>;
 const topicFields = {
@@ -105,7 +106,11 @@ export class TopicsRepository {
 
         const [topic] = await tx
           .insert(topics)
-          .values({ topicText: text, matchCriteria: plan.matchCriteria })
+          .values({
+            topicText: text,
+            matchCriteria: plan.matchCriteria,
+            nextArticleRankingAt: sql`now() + (${TOPIC_RANKING_WAIT_FOR_RSS_MS} * interval '1 millisecond')`,
+          })
           .returning(topicFields);
         if (!topic) throw new Error('Topic insert returned no row');
         await tx.insert(userTopics).values({ userId, topicId: topic.id });
