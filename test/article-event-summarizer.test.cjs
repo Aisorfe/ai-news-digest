@@ -7,13 +7,13 @@ const { LlmClient } = require('../dist/llm/llm-client');
 const { NestFactory } = require('@nestjs/core');
 const {
   ArticleEventSummarizer,
-} = require('../dist/rss-worker/article-event.summarizer');
+} = require('../dist/rss-worker/article-processing/article-event.summarizer');
 const {
   ARTICLE_SUMMARY_SYSTEM_PROMPT,
-} = require('../dist/rss-worker/article-event.prompt');
+} = require('../dist/rss-worker/article-processing/article-event.prompt');
 const {
   readArticleEventConfig,
-} = require('../dist/rss-worker/article-event.config');
+} = require('../dist/rss-worker/article-processing/article-event.config');
 
 const config = (extra = {}) =>
   new ConfigService({

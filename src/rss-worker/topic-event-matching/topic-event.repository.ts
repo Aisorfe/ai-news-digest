@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { and, eq, exists, notExists, sql } from 'drizzle-orm';
-import { DatabaseService } from '../database/database.service';
+import { DatabaseService } from '../../database/database.service';
 import {
   eventArticles,
   events,
@@ -9,7 +9,7 @@ import {
   topicEvents,
   topics,
   topicSearchQueries,
-} from '../database/schema';
+} from '../../database/schema';
 
 type CandidateCursor = Pick<
   typeof topicEvents.$inferSelect,

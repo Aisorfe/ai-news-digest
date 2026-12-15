@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
-import { readHttpBody } from '../article-resolver/http-body';
-import type { googleNewsLocale } from '../article-resolver/rss-feed';
+import { readHttpBody } from '../../article-resolver/http-body';
+import type { googleNewsLocale } from '../../article-resolver/rss-feed';
 import { canonicalPublisherUrl } from './canonical-url';
 
 export type ResolutionPhase = 'article_page' | 'batch_rpc';

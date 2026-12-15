@@ -1,8 +1,8 @@
 import { BeforeApplicationShutdown, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { setTimeout as delay } from 'node:timers/promises';
-import { ArticleResolverService } from '../article-resolver/article-resolver.service';
-import type { ArticleRetrieval } from '../article-resolver/article-resolver.types';
+import { ArticleResolverService } from '../../article-resolver/article-resolver.service';
+import type { ArticleRetrieval } from '../../article-resolver/article-resolver.types';
 import { ArticleEventSummarizer } from './article-event.summarizer';
 import { ArticleEventMatcher } from './article-event.matcher';
 import { ArticleSummaryEmbedder } from './article-summary.embedder';
@@ -12,7 +12,7 @@ import type {
   ArticleSummaries,
   ClaimedArticle,
 } from './article-processing.types';
-import { rssWorkerSettings } from './rss-worker.config';
+import { rssWorkerSettings } from '../rss-worker.config';
 
 const MAX_ERROR_LENGTH = 2000;
 

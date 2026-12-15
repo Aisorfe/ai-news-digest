@@ -1,11 +1,11 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { DatabaseService } from '../database/database.service';
-import { trackLlmCall } from '../llm/llm-usage';
-import { LlmClient } from '../llm/llm-client';
-import { LlmClientError } from '../llm/llm.errors';
-import { RouterAiLlmClient } from '../llm/routerai-llm.client';
-import { TOPIC_EVENT_MATCHER_SYSTEM_PROMPT } from '../topics/topic-event-matcher.prompt';
+import { DatabaseService } from '../../database/database.service';
+import { trackLlmCall } from '../../llm/llm-usage';
+import { LlmClient } from '../../llm/llm-client';
+import { LlmClientError } from '../../llm/llm.errors';
+import { RouterAiLlmClient } from '../../llm/routerai-llm.client';
+import { TOPIC_EVENT_MATCHER_SYSTEM_PROMPT } from '../../topics/topic-event-matcher.prompt';
 
 @Injectable()
 export class TopicEventMatcher {

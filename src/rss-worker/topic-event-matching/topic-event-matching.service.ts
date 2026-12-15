@@ -1,8 +1,8 @@
 import { BeforeApplicationShutdown, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { rssWorkerSettings } from './rss-worker.config';
+import { rssWorkerSettings } from '../rss-worker.config';
 import { setTimeout as delay } from 'node:timers/promises';
-import { LlmClientError } from '../llm/llm.errors';
+import { LlmClientError } from '../../llm/llm.errors';
 import { TopicEventRepository } from './topic-event.repository';
 import { TopicEventMatcher } from './topic-event-matcher';
 

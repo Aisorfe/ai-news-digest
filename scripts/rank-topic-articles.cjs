@@ -6,7 +6,7 @@ const { ConfigService } = require('@nestjs/config');
 const { Client } = require('pg');
 const {
   ArticleSummaryEmbedder,
-} = require('../dist/rss-worker/article-summary.embedder');
+} = require('../dist/rss-worker/article-processing/article-summary.embedder');
 
 function cosine(a, b) {
   let dot = 0;

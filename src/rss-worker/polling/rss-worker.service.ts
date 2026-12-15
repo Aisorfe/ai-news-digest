@@ -4,7 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { GoogleNewsRssAdapter, RssPollError } from './google-news-rss.adapter';
 import { SourceRateLimitError, SourceRequestGate } from './source-request-gate';
 import { RssWorkerRepository } from './rss-worker.repository';
-import { rssWorkerSettings } from './rss-worker.config';
+import { rssWorkerSettings } from '../rss-worker.config';
 import type { RssPollResult } from './rss-worker.types';
 
 @Injectable()

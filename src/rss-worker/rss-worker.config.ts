@@ -1,6 +1,6 @@
 import { validateDatabaseConfig } from '../config/database';
 import { httpUrl } from '../article-resolver/article-resolver.types';
-import { readArticleEventConfig } from './article-event.config';
+import { readArticleEventConfig } from './article-processing/article-event.config';
 
 export function readRssWorkerConfig(config: Record<string, unknown>) {
   const integer = (name: string, fallback: number, max = 604800000) => {

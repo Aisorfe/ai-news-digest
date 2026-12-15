@@ -11,14 +11,14 @@ import {
   sql,
 } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
-import { DatabaseService } from '../database/database.service';
+import { DatabaseService } from '../../database/database.service';
 import {
   articles,
   queryArticles,
   searchQueries,
   topicSearchQueries,
   userTopics,
-} from '../database/schema';
+} from '../../database/schema';
 import type { DueSearchQuery, RssPollResult } from './rss-worker.types';
 
 @Injectable()

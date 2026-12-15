@@ -1,10 +1,10 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { DatabaseService } from '../database/database.service';
-import { trackLlmCall } from '../llm/llm-usage';
-import { LlmClient } from '../llm/llm-client';
-import { LlmClientError } from '../llm/llm.errors';
-import { RouterAiLlmClient } from '../llm/routerai-llm.client';
+import { DatabaseService } from '../../database/database.service';
+import { trackLlmCall } from '../../llm/llm-usage';
+import { LlmClient } from '../../llm/llm-client';
+import { LlmClientError } from '../../llm/llm.errors';
+import { RouterAiLlmClient } from '../../llm/routerai-llm.client';
 import type { SimilarEventMatch } from './event-similarity.repository';
 import { ARTICLE_EVENT_MATCHER_SYSTEM_PROMPT } from './article-event-matcher.prompt';
 

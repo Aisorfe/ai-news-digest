@@ -6,10 +6,10 @@ const { Module } = require('@nestjs/common');
 const { NestFactory } = require('@nestjs/core');
 const {
   ArticleEventMatcher,
-} = require('../dist/rss-worker/article-event.matcher');
+} = require('../dist/rss-worker/article-processing/article-event.matcher');
 const {
   ARTICLE_EVENT_MATCHER_SYSTEM_PROMPT,
-} = require('../dist/rss-worker/article-event-matcher.prompt');
+} = require('../dist/rss-worker/article-processing/article-event-matcher.prompt');
 
 const candidates = [
   { id: 'event-1', summaryStandard: 'Officials approved the measure.' },

@@ -11,16 +11,20 @@ const {
   SourceRequestGate,
   SourceRateLimitError,
   retryAfterDeadline,
-} = require('../dist/rss-worker/source-request-gate');
+} = require('../dist/rss-worker/polling/source-request-gate');
 const {
   GoogleNewsRssAdapter,
   RssPollError,
-} = require('../dist/rss-worker/google-news-rss.adapter');
+} = require('../dist/rss-worker/polling/google-news-rss.adapter');
 const {
   GoogleNewsBatchResolver,
-} = require('../dist/rss-worker/google-news-batch-resolver');
-const { canonicalPublisherUrl } = require('../dist/rss-worker/canonical-url');
-const { RssWorkerService } = require('../dist/rss-worker/rss-worker.service');
+} = require('../dist/rss-worker/polling/google-news-batch-resolver');
+const {
+  canonicalPublisherUrl,
+} = require('../dist/rss-worker/polling/canonical-url');
+const {
+  RssWorkerService,
+} = require('../dist/rss-worker/polling/rss-worker.service');
 Logger.overrideLogger(false);
 
 const config = (extra) =>

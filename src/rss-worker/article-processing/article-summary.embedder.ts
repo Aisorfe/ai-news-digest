@@ -1,10 +1,10 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { DatabaseService } from '../database/database.service';
-import { trackLlmCall } from '../llm/llm-usage';
-import { EmbeddingClient } from '../llm/embedding-client';
-import { readRouterAiEmbeddingConfig } from '../llm/routerai.config';
-import { RouterAiEmbeddingClient } from '../llm/routerai-embedding.client';
+import { DatabaseService } from '../../database/database.service';
+import { trackLlmCall } from '../../llm/llm-usage';
+import { EmbeddingClient } from '../../llm/embedding-client';
+import { readRouterAiEmbeddingConfig } from '../../llm/routerai.config';
+import { RouterAiEmbeddingClient } from '../../llm/routerai-embedding.client';
 
 export const ARTICLE_EMBEDDING_DIMENSIONS = 1024;
 

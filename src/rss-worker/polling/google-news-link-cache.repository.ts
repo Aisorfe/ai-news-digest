@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { and, eq, gt, lte, sql } from 'drizzle-orm';
-import { DatabaseService } from '../database/database.service';
-import { googleNewsLinkCache } from '../database/schema';
+import { DatabaseService } from '../../database/database.service';
+import { googleNewsLinkCache } from '../../database/schema';
 
 @Injectable()
 export class GoogleNewsLinkCacheRepository {

@@ -5,10 +5,10 @@ const { ConfigService } = require('@nestjs/config');
 const { Logger } = require('@nestjs/common');
 const {
   ArticleProcessingService,
-} = require('../dist/rss-worker/article-processing.service');
+} = require('../dist/rss-worker/article-processing/article-processing.service');
 const {
   ArticleProcessingRepository,
-} = require('../dist/rss-worker/article-processing.repository');
+} = require('../dist/rss-worker/article-processing/article-processing.repository');
 
 Logger.overrideLogger(false);
 

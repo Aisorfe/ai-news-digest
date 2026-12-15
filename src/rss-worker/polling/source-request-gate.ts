@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { ResolutionPhase } from './google-news-batch-resolver';
-import { rssWorkerSettings } from './rss-worker.config';
+import { rssWorkerSettings } from '../rss-worker.config';
 
 export class SourceRateLimitError extends Error {
   readonly status = 429;

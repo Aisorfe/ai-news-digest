@@ -16,42 +16,48 @@ const { FeedController } = require('../dist/events/feed.controller');
 const { request } = require('./users.helpers.cjs');
 const {
   RssWorkerRepository,
-} = require('../dist/rss-worker/rss-worker.repository');
-const { SourceRequestGate } = require('../dist/rss-worker/source-request-gate');
+} = require('../dist/rss-worker/polling/rss-worker.repository');
+const {
+  SourceRequestGate,
+} = require('../dist/rss-worker/polling/source-request-gate');
 const {
   GoogleNewsRssAdapter,
-} = require('../dist/rss-worker/google-news-rss.adapter');
+} = require('../dist/rss-worker/polling/google-news-rss.adapter');
 const {
   GoogleNewsBatchResolver,
-} = require('../dist/rss-worker/google-news-batch-resolver');
+} = require('../dist/rss-worker/polling/google-news-batch-resolver');
 const {
   GoogleNewsLinkCacheRepository,
-} = require('../dist/rss-worker/google-news-link-cache.repository');
-const { RssWorkerService } = require('../dist/rss-worker/rss-worker.service');
+} = require('../dist/rss-worker/polling/google-news-link-cache.repository');
+const {
+  RssWorkerService,
+} = require('../dist/rss-worker/polling/rss-worker.service');
 const {
   TopicEventRepository,
-} = require('../dist/rss-worker/topic-event.repository');
+} = require('../dist/rss-worker/topic-event-matching/topic-event.repository');
 const {
   RankingService,
   validateRanking,
-} = require('../dist/rss-worker/ranking.service');
+} = require('../dist/rss-worker/ranking/ranking.service');
 const {
   ArticleProcessingRepository,
-} = require('../dist/rss-worker/article-processing.repository');
+} = require('../dist/rss-worker/article-processing/article-processing.repository');
 const {
   ArticleEventSummarizer,
-} = require('../dist/rss-worker/article-event.summarizer');
+} = require('../dist/rss-worker/article-processing/article-event.summarizer');
 const { WorkerStatusController } = require('../dist/worker-status.controller');
 const {
   ArticleEventMatcher,
-} = require('../dist/rss-worker/article-event.matcher');
+} = require('../dist/rss-worker/article-processing/article-event.matcher');
 const {
   ArticleSummaryEmbedder,
-} = require('../dist/rss-worker/article-summary.embedder');
+} = require('../dist/rss-worker/article-processing/article-summary.embedder');
 const {
   RouterAiTopicQueryGenerator,
 } = require('../dist/topics/routerai-topic-query.generator');
-const { TopicEventMatcher } = require('../dist/rss-worker/topic-event-matcher');
+const {
+  TopicEventMatcher,
+} = require('../dist/rss-worker/topic-event-matching/topic-event-matcher');
 Logger.overrideLogger(false);
 const denied = (error) =>
   ['EPERM', 'EACCES'].includes(error.code) || error.errors?.some(denied);

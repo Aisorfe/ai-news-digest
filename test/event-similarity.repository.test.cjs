@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
   EventSimilarityRepository,
-} = require('../dist/rss-worker/event-similarity.repository');
+} = require('../dist/rss-worker/article-processing/event-similarity.repository');
 
 test('event similarity repository normalizes top matches', async () => {
   let calls = 0;

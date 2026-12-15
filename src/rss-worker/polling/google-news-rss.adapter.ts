@@ -9,12 +9,12 @@ import {
   buildGoogleNewsFeedUrl,
   googleNewsLocale,
   parseGoogleNewsFeed,
-} from '../article-resolver/rss-feed';
-import { readHttpBody } from '../article-resolver/http-body';
-import { httpUrl } from '../article-resolver/article-resolver.types';
+} from '../../article-resolver/rss-feed';
+import { readHttpBody } from '../../article-resolver/http-body';
+import { httpUrl } from '../../article-resolver/article-resolver.types';
 import { canonicalPublisherUrl } from './canonical-url';
 import { GoogleNewsLinkCacheRepository } from './google-news-link-cache.repository';
-import { rssWorkerSettings } from './rss-worker.config';
+import { rssWorkerSettings } from '../rss-worker.config';
 import { SourceRateLimitError, SourceRequestGate } from './source-request-gate';
 import type { DueSearchQuery, RssPollResult } from './rss-worker.types';
 

@@ -1,5 +1,5 @@
 import { ConfigService } from '@nestjs/config';
-import { readRouterAiConfig } from '../llm/routerai.config';
+import { readRouterAiConfig } from '../../llm/routerai.config';
 
 export function readArticleEventConfig(
   config: Record<string, unknown>,

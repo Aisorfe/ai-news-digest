@@ -1,11 +1,11 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { DatabaseService } from '../database/database.service';
-import { LlmClient } from '../llm/llm-client';
-import { LlmClientError } from '../llm/llm.errors';
-import { RouterAiLlmClient } from '../llm/routerai-llm.client';
+import { DatabaseService } from '../../database/database.service';
+import { LlmClient } from '../../llm/llm-client';
+import { LlmClientError } from '../../llm/llm.errors';
+import { RouterAiLlmClient } from '../../llm/routerai-llm.client';
 import { articleEventSettings } from './article-event.config';
-import { trackLlmCall } from '../llm/llm-usage';
+import { trackLlmCall } from '../../llm/llm-usage';
 import { ARTICLE_SUMMARY_SYSTEM_PROMPT } from './article-event.prompt';
 
 export interface ArticleEventInput {

@@ -7,7 +7,7 @@ const { NestFactory } = require('@nestjs/core');
 const {
   ArticleSummaryEmbedder,
   ARTICLE_EMBEDDING_DIMENSIONS,
-} = require('../dist/rss-worker/article-summary.embedder');
+} = require('../dist/rss-worker/article-processing/article-summary.embedder');
 
 const config = (extra = {}) =>
   new ConfigService({ ROUTERAI_API_KEY: 'test-key-not-a-secret', ...extra });

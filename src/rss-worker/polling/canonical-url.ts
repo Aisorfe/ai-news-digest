@@ -1,4 +1,4 @@
-import { httpUrl } from '../article-resolver/article-resolver.types';
+import { httpUrl } from '../../article-resolver/article-resolver.types';
 
 export function canonicalPublisherUrl(value: string): string {
   const url = new URL(httpUrl(value));

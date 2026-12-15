@@ -8,10 +8,10 @@ const { Pool } = require('pg');
 const { drizzle } = require('drizzle-orm/node-postgres');
 const {
   ArticleProcessingRepository,
-} = require('../dist/rss-worker/article-processing.repository');
+} = require('../dist/rss-worker/article-processing/article-processing.repository');
 const {
   EventSimilarityRepository,
-} = require('../dist/rss-worker/event-similarity.repository');
+} = require('../dist/rss-worker/article-processing/event-similarity.repository');
 
 const denied = (error) =>
   ['EPERM', 'EACCES'].includes(error.code) || error.errors?.some(denied);

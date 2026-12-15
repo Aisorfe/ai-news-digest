@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
-import { DatabaseService } from '../database/database.service';
+import { DatabaseService } from '../../database/database.service';
 import { ARTICLE_EMBEDDING_DIMENSIONS } from './article-summary.embedder';
 
 export interface SimilarEventMatch {
