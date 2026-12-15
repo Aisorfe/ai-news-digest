@@ -1,0 +1,33 @@
+meta {
+  name: Mark feed topic read
+  type: http
+  seq: 25
+}
+
+post {
+  url: {{baseUrl}}/users/me/feed/topics/{{feedReadTopicId}}/read
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+script:pre-request {
+  if (!bru.getVar("feedReadTopicId")) {
+    bru.setVar("feedReadTopicId", "00000000-0000-0000-0000-000000000000");
+  }
+}
+
+tests {
+  test("Returns the IDs of all marked events", function () {
+    expect(res.status).to.equal(200);
+    expect(res.body.eventIds).to.be.an("array");
+  });
+}
+
+docs {
+  Set feedReadTopicId to a subscribed topic UUID to mark its visible events as read.
+  An unknown or inaccessible topic returns an empty list.
+}

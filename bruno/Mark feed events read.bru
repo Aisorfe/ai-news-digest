@@ -1,0 +1,38 @@
+meta {
+  name: Mark feed events read
+  type: http
+  seq: 24
+}
+
+post {
+  url: {{baseUrl}}/users/me/feed/read
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "eventIds": ["{{feedEventId}}"]
+  }
+}
+
+script:pre-request {
+  if (!bru.getVar("feedEventId")) {
+    bru.setVar("feedEventId", "00000000-0000-0000-0000-000000000000");
+  }
+}
+
+tests {
+  test("Accepts read marks", function () {
+    expect(res.status).to.equal(204);
+  });
+}
+
+docs {
+  Pass 1–50 event UUIDs. Run Get feed page first to use an event from the current user's feed.
+  Unknown or inaccessible events are skipped. Repeating the request preserves the first read timestamp.
+}

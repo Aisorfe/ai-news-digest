@@ -34,6 +34,7 @@ export type FeedEvent = {
   summaryShort: string | null;
   summaryStandard: string | null;
   lastMaterialUpdateAt: string;
+  readAt: string | null;
   topics: string[];
   articles: Article[];
 };
@@ -42,7 +43,7 @@ export type FeedPage = { events: FeedEvent[]; nextCursor: string | null };
 export type FeedSidebar = {
   total: number;
   counts: Record<string, number>;
-  events: Pick<FeedEvent, 'id' | 'topics'>[];
+  events: Pick<FeedEvent, 'id' | 'topics' | 'readAt'>[];
 };
 
 export type Sort = 'updated' | 'publishedAt' | 'articleCount';
@@ -80,6 +81,38 @@ export function getTopics(apiFetch: ApiFetch, signal?: AbortSignal) {
 
 export function getFeedSidebar(apiFetch: ApiFetch, signal?: AbortSignal) {
   return loadJson<FeedSidebar>(apiFetch, '/users/me/feed/sidebar', signal);
+}
+
+export async function markFeedEventsRead(
+  apiFetch: ApiFetch,
+  eventIds: string[],
+  signal: AbortSignal,
+) {
+  const response = await apiFetch('/users/me/feed/read', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ eventIds }),
+    signal,
+  });
+  if (!response.ok)
+    throw new Error(`API вернул ошибку HTTP ${response.status}.`);
+}
+
+export async function markFeedScopeRead(
+  apiFetch: ApiFetch,
+  topicId: string | undefined,
+  signal: AbortSignal,
+) {
+  const response = await apiFetch(
+    topicId === undefined
+      ? '/users/me/feed/read/all'
+      : `/users/me/feed/topics/${encodeURIComponent(topicId)}/read`,
+    { method: 'POST', signal },
+  );
+  if (!response.ok)
+    throw new Error(`API вернул ошибку HTTP ${response.status}.`);
+  const { eventIds }: { eventIds: string[] } = await response.json();
+  return eventIds;
 }
 
 export function getFeedPage(

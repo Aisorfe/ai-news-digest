@@ -13,3 +13,16 @@ get {
 auth:bearer {
   token: {{token}}
 }
+
+script:post-response {
+  bru.setVar("feedEventId", res.body?.events?.[0]?.id ?? "");
+}
+
+tests {
+  test("Feed events include read status", function () {
+    expect(res.status).to.equal(200);
+    for (const event of res.body.events) {
+      expect(event).to.have.property("readAt");
+    }
+  });
+}

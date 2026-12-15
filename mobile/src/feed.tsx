@@ -1,4 +1,3 @@
-import { File, Paths } from 'expo-file-system';
 import {
   useCallback,
   useEffect,
@@ -24,6 +23,7 @@ import {
   View,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
+  type ViewToken,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -33,6 +33,7 @@ import {
   getFeedPage,
   getFeedSidebar,
   getTopics,
+  markFeedScopeRead,
   type ApiFetch,
   type FeedEvent,
   type FeedPage,
@@ -44,12 +45,12 @@ import {
   EventCardSkeleton,
   eventCardSkeletonHeight,
 } from './feed-card';
+import { countUnreadEvents } from './feed-index';
 import {
-  countUnreadEvents,
-  deserializeFeedIndex,
-  updateFeedIndex,
-  type FeedIndex,
-} from './feed-index';
+  readViewabilityConfig,
+  useMarkVisibleEventsRead,
+  useMobileFeedReadQueue,
+} from './feed-read';
 import { BrandIcon, fonts, fontSizes, Icon, IconButton } from './feed-ui';
 import { WorkerStatus } from './worker-status';
 
@@ -77,17 +78,22 @@ export function MobileFeed({
   const [headerHidden, setHeaderHidden] = useState(false);
   const headerScrollAnchor = useRef(0);
   const [hotOnly, setHotOnly] = useState(false);
-  const [indexFile] = useState(
-    () =>
-      new File(
-        Paths.document,
-        `feed-${encodeURIComponent(subject).replaceAll('_', '%5F').replaceAll('%', '_')}.json`,
-      ),
+  const [sidebar, setSidebar] = useState<FeedSidebar>();
+  const [bulkReadIds, setBulkReadIds] = useState(() => new Set<string>());
+  const [markingFeed, setMarkingFeed] = useState<string | null>();
+  const bulkReadRequest = useRef<AbortController | null>(null);
+  const { optimisticReads, markRead } = useMobileFeedReadQueue(
+    apiFetch,
+    subject,
   );
-  const [{ sidebar, index }, setSidebarData] = useState<{
-    sidebar?: FeedSidebar;
-    index?: FeedIndex;
-  }>(() => ({ index: readIndex(indexFile) }));
+  const [appActive, setAppActive] = useState(
+    AppState.currentState === 'active',
+  );
+  const [viewableIndices, setViewableIndices] = useState<number[]>([]);
+  const [readInCurrentTopic, setReadInCurrentTopic] = useState<{
+    topicId: string | undefined;
+    ids: Set<string>;
+  }>();
   const [sidebarFailed, setSidebarFailed] = useState(false);
   const [sidebarLoading, setSidebarLoading] = useState(true);
   const [profileMenuTop, setProfileMenuTop] = useState<number>();
@@ -111,6 +117,8 @@ export function MobileFeed({
   const [error, setError] = useState<string>();
   const [revision, setRevision] = useState(0);
   const [pageAttempt, setPageAttempt] = useState(0);
+
+  useEffect(() => () => bulkReadRequest.current?.abort(), []);
 
   useEffect(() => {
     const offset = headerHidden ? -headerHeight : 0;
@@ -183,6 +191,7 @@ export function MobileFeed({
   useEffect(() => {
     let wasInBackground = AppState.currentState === 'background';
     const subscription = AppState.addEventListener('change', (state) => {
+      setAppActive(state === 'active');
       if (state === 'background') wasInBackground = true;
       if (state === 'active' && wasInBackground) {
         wasInBackground = false;
@@ -193,38 +202,32 @@ export function MobileFeed({
   }, [refresh]);
 
   useEffect(() => {
-    if (!index) return;
-    try {
-      indexFile.write(
-        JSON.stringify({ ids: [...index.ids], unread: [...index.unread] }),
-      );
-    } catch {
-      // The current session can still track unread events.
-    }
-  }, [index, indexFile]);
-
-  useEffect(() => {
     const controller = new AbortController();
     setTopicsFailed(false);
     setSidebarFailed(false);
     setSidebarLoading(true);
-    void getFeedSidebar(apiFetch, controller.signal)
-      .then(
-        (result) => {
-          if (!controller.signal.aborted) {
-            setSidebarData(({ index }) => ({
-              sidebar: result,
-              index: updateFeedIndex(index, result.events),
-            }));
-          }
-        },
-        () => {
-          if (!controller.signal.aborted) setSidebarFailed(true);
-        },
-      )
-      .finally(() => {
+    let sidebarInFlight = false;
+    async function refreshSidebar() {
+      if (sidebarInFlight) return;
+      sidebarInFlight = true;
+      try {
+        const result = await getFeedSidebar(apiFetch, controller.signal);
+        if (!controller.signal.aborted) {
+          setSidebar(result);
+          setSidebarFailed(false);
+        }
+      } catch {
+        if (!controller.signal.aborted) setSidebarFailed(true);
+      } finally {
+        sidebarInFlight = false;
         if (!controller.signal.aborted) setSidebarLoading(false);
-      });
+      }
+    }
+
+    void refreshSidebar();
+    const sidebarTimer = setInterval(() => {
+      if (AppState.currentState === 'active') void refreshSidebar();
+    }, 30_000);
     void getTopics(apiFetch, controller.signal).then(
       (result) => {
         if (controller.signal.aborted) return;
@@ -237,7 +240,10 @@ export function MobileFeed({
         if (!controller.signal.aborted) setTopicsFailed(true);
       },
     );
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      clearInterval(sidebarTimer);
+    };
   }, [apiFetch, revision]);
 
   useEffect(() => {
@@ -292,19 +298,13 @@ export function MobileFeed({
     setTopicsOpen(false);
     if (id === topicId) return;
     listRef.current?.scrollToOffset({ offset: 0, animated: false });
-    if (page) {
-      setSidebarData((previous) => {
-        if (!previous.index) return previous;
-        const unread = new Set(previous.index.unread);
-        for (const { id } of page.events) unread.delete(id);
-        return { ...previous, index: { ...previous.index, unread } };
-      });
-    }
+    setReadInCurrentTopic(undefined);
     resetPage();
     setTopicId(id);
   }
 
   function resetPage() {
+    setViewableIndices([]);
     setLoading(true);
     setLoadedPage(undefined);
     setCursor(undefined);
@@ -317,11 +317,45 @@ export function MobileFeed({
   const { bottom } = useSafeAreaInsets();
   const selectedTopic = topics.find(({ id }) => id === topicId);
   const title = selectedTopic?.text ?? 'Все события';
-  const unseenIds = index?.unread;
+  const readIds = new Set([...optimisticReads, ...bulkReadIds]);
+  for (const { id, readAt } of sidebar?.events ?? []) {
+    if (readAt != null) readIds.add(id);
+  }
+  for (const { id, readAt } of page?.events ?? []) {
+    if (readAt != null) readIds.add(id);
+  }
   const { byTopic: unreadCounts, total: totalUnread } = countUnreadEvents(
     sidebar?.events,
-    unseenIds,
+    readIds,
   );
+  const onViewableItemsChanged = useCallback(
+    ({ viewableItems }: { viewableItems: ViewToken<FeedEvent>[] }) => {
+      setViewableIndices(
+        viewableItems.flatMap(({ index }) => (index === null ? [] : [index])),
+      );
+    },
+    [],
+  );
+  const markReadInCurrentTopic = useCallback(
+    (id: string) => {
+      markRead(id);
+      setReadInCurrentTopic((previous) => ({
+        topicId,
+        ids: new Set(previous?.topicId === topicId ? previous?.ids : []).add(
+          id,
+        ),
+      }));
+    },
+    [markRead, topicId],
+  );
+  const visibleUnread =
+    appActive && !topicsOpen && !workerOpen && profileMenuTop === undefined
+      ? viewableIndices.flatMap((index) => {
+          const event = page?.events[index];
+          return event && !readIds.has(event.id) ? [event.id] : [];
+        })
+      : [];
+  useMarkVisibleEventsRead(visibleUnread, markReadInCurrentTopic);
   const sortedTopics = [...topics].sort(
     (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt),
   );
@@ -356,33 +390,83 @@ export function MobileFeed({
     ]);
   }
 
+  async function markScopeRead(id?: string) {
+    if (bulkReadRequest.current) return;
+    const controller = new AbortController();
+    bulkReadRequest.current = controller;
+    setMarkingFeed(id ?? null);
+    try {
+      const eventIds = await markFeedScopeRead(apiFetch, id, controller.signal);
+      if (!controller.signal.aborted) {
+        setBulkReadIds((previous) => new Set([...previous, ...eventIds]));
+      }
+    } catch (cause) {
+      if (!controller.signal.aborted) showError(cause);
+    } finally {
+      bulkReadRequest.current = null;
+      if (!controller.signal.aborted) setMarkingFeed(undefined);
+    }
+  }
+
   function topicRow(id: string | undefined, text: string) {
     const active = id === topicId;
+    const marking = markingFeed === (id ?? null);
     const unreadCount =
       id === undefined ? totalUnread : (unreadCounts.get(text) ?? 0);
+    const showReadButton = marking || unreadCount > 0;
     return (
-      <Pressable
+      <View
         key={id ?? 'all'}
         style={[styles.topicRow, active && styles.active]}
-        accessibilityRole="button"
-        accessibilityLabel={
-          unreadCount > 0
-            ? `${text}. Непрочитанных событий: ${unreadCount}`
-            : text
-        }
-        accessibilityState={{ selected: active }}
-        onPress={() => selectTopic(id)}
       >
-        <Text
-          style={[styles.topicName, active && styles.green]}
-          numberOfLines={1}
+        <Pressable
+          style={[
+            styles.topicSelect,
+            !showReadButton && styles.topicSelectFull,
+          ]}
+          accessibilityRole="button"
+          accessibilityLabel={
+            unreadCount > 0
+              ? `${text}. Непрочитанных событий: ${unreadCount}`
+              : text
+          }
+          accessibilityState={{ selected: active }}
+          onPress={() => selectTopic(id)}
         >
-          {text}
-        </Text>
-        {unreadCount > 0 && (
-          <Text style={styles.unreadCount}>{unreadCount}</Text>
+          <Text
+            style={[styles.topicName, active && styles.green]}
+            numberOfLines={1}
+          >
+            {text}
+          </Text>
+          {unreadCount > 0 && (
+            <Text style={styles.unreadCount}>{unreadCount}</Text>
+          )}
+        </Pressable>
+        {showReadButton && (
+          <Pressable
+            style={styles.topicReadButton}
+            accessibilityRole="button"
+            accessibilityLabel={
+              id === undefined
+                ? 'Пометить все события как прочитанные'
+                : `Пометить все события темы «${text}» как прочитанные`
+            }
+            accessibilityState={{
+              busy: marking,
+              disabled: markingFeed !== undefined,
+            }}
+            disabled={markingFeed !== undefined}
+            onPress={() => void markScopeRead(id)}
+          >
+            {marking ? (
+              <ActivityIndicator size="small" color="#22c55e" />
+            ) : (
+              <Icon name="doubleCheck" color="#22c55e" />
+            )}
+          </Pressable>
         )}
-      </Pressable>
+      </View>
     );
   }
 
@@ -496,7 +580,10 @@ export function MobileFeed({
           </View>
         </Animated.View>
         <Animated.FlatList
+          key={feedKey}
           ref={listRef}
+          viewabilityConfig={readViewabilityConfig}
+          onViewableItemsChanged={onViewableItemsChanged}
           accessibilityElementsHidden={topicsOpen}
           style={styles.list}
           contentContainerStyle={{
@@ -514,7 +601,12 @@ export function MobileFeed({
             <View style={styles.event}>
               <EventCard
                 event={item}
-                unread={unseenIds?.has(item.id) ?? false}
+                unread={
+                  !bulkReadIds.has(item.id) &&
+                  (!readIds.has(item.id) ||
+                    (readInCurrentTopic?.topicId === topicId &&
+                      readInCurrentTopic?.ids.has(item.id) === true))
+                }
               />
             </View>
           )}
@@ -797,14 +889,6 @@ function TopicDropdown({
   );
 }
 
-function readIndex(file: File) {
-  try {
-    return file.exists ? deserializeFeedIndex(file.textSync()) : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 function showError(cause: unknown) {
   Alert.alert(
     'Не удалось сохранить изменения',
@@ -876,13 +960,26 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   topicRow: {
-    minHeight: 44,
-    paddingHorizontal: 12,
     marginBottom: 4,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
     borderRadius: 7,
+  },
+  topicSelect: {
+    flex: 1,
+    minHeight: 44,
+    paddingLeft: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  topicSelectFull: { paddingRight: 12 },
+  topicReadButton: {
+    width: 44,
+    height: 44,
+    justifyContent: 'center',
+    alignItems: 'flex-start',
+    paddingLeft: 5,
   },
   topicName: {
     flex: 1,

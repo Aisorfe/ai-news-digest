@@ -19,6 +19,7 @@ import {
   topicEvents,
   topics,
   users,
+  userEventReads,
   userTopics,
 } from '../database/schema';
 
@@ -42,6 +43,8 @@ export enum FeedSort {
 }
 
 export type FeedCursor = { rank: string; updated: string; id: string };
+type FeedEvent = EventWithArticles & { topics: string[]; readAt: Date | null };
+
 type FeedOptions =
   { sidebar: true } | { limit: number; cursor?: FeedCursor; hotOnly: boolean };
 
@@ -52,7 +55,7 @@ export class EventsRepository {
   async list(): Promise<EventWithArticles[]> {
     const entries = await this.findWithArticles();
     return entries
-      .map(({ topics: _topics, ...event }) => event)
+      .map(({ topics: _topics, readAt: _readAt, ...event }) => event)
       .sort((a, b) => b.articles.length - a.articles.length);
   }
 
@@ -63,15 +66,7 @@ export class EventsRepository {
     options?: FeedOptions,
   ) {
     const db = this.database.db;
-    const [user] = await db
-      .select({ id: users.id, summaryLength: users.summaryLength })
-      .from(users)
-      .where(
-        and(
-          eq(users.authIssuer, identity.iss),
-          eq(users.authSubject, identity.sub),
-        ),
-      );
+    const user = await this.findUser(identity);
     if (!user) {
       if (options && 'sidebar' in options)
         return { total: 0, counts: {}, events: [] };
@@ -80,41 +75,9 @@ export class EventsRepository {
         : [];
     }
 
-    const matches = (filterTopicId?: string, ids = false) => {
-      const field = ids ? topics.id : topics.topicText;
-      return db
-        .selectDistinct({ value: field })
-        .from(userTopics)
-        .innerJoin(topics, eq(topics.id, userTopics.topicId))
-        .innerJoin(
-          topicEvents,
-          and(
-            eq(topicEvents.topicId, topics.id),
-            eq(topicEvents.criteriaVersion, topics.criteriaVersion),
-          ),
-        )
-        .where(
-          and(
-            eq(userTopics.userId, user.id),
-            filterTopicId === undefined
-              ? undefined
-              : eq(userTopics.topicId, filterTopicId),
-            eq(topicEvents.eventId, events.id),
-            eq(topicEvents.eventVersion, events.version),
-            eq(topicEvents.isMatch, true),
-            or(
-              eq(userTopics.criticalOnly, false),
-              eq(topicEvents.isCritical, true),
-            ),
-          ),
-        )
-        .orderBy(asc(field));
-    };
-
-    const condition = and(
-      eq(events.summaryVersion, events.version),
-      exists(matches(topicId)),
-    );
+    const condition = this.visibleInFeed(user.id, topicId);
+    const matches = (filterTopicId?: string, ids = false) =>
+      this.matchingTopics(user.id, filterTopicId, ids);
     const names = sql<string[]>`ARRAY${matches()}`;
     if (options && 'sidebar' in options) {
       const index = await db
@@ -122,8 +85,10 @@ export class EventsRepository {
           id: events.id,
           topics: names,
           topicIds: sql<string[]>`ARRAY${matches(undefined, true)}`,
+          readAt: userEventReads.readAt,
         })
         .from(events)
+        .leftJoin(userEventReads, this.readForUser(user.id))
         .where(condition);
       const counts = new Map<string, number>();
       for (const event of index) {
@@ -184,6 +149,7 @@ export class EventsRepository {
         : await this.findWithArticles(
             pageIds ? and(condition, inArray(events.id, pageIds)) : condition,
             names,
+            user.id,
           );
     if (pageIds) {
       const entriesById = new Map(entries.map((event) => [event.id, event]));
@@ -216,10 +182,106 @@ export class EventsRepository {
     return pageIds ? { events: result, nextCursor } : result;
   }
 
+  async markRead(
+    identity: AuthenticatedUser,
+    scope: { eventIds: string[] } | { topicId: string } | { all: true },
+  ) {
+    const user = await this.findUser(identity);
+    if (!user) return [];
+
+    const db = this.database.db;
+    const visibleEvents = db
+      .select({ id: events.id })
+      .from(events)
+      .where(
+        and(
+          this.visibleInFeed(
+            user.id,
+            'topicId' in scope ? scope.topicId : undefined,
+          ),
+          'eventIds' in scope ? inArray(events.id, scope.eventIds) : undefined,
+        ),
+      );
+
+    const { rows } = await db.execute<{ id: string }>(sql`
+      WITH visible AS (${visibleEvents}),
+      read_marks AS (
+        INSERT INTO ${userEventReads} ("user_id", "event_id")
+        SELECT ${user.id}::uuid, visible.id FROM visible ORDER BY visible.id
+        ON CONFLICT ("user_id", "event_id") DO NOTHING
+      )
+      SELECT id FROM visible
+    `);
+    return rows.map(({ id }) => id);
+  }
+
+  private async findUser(identity: AuthenticatedUser) {
+    const db = this.database.db;
+    const [user] = await db
+      .select({ id: users.id, summaryLength: users.summaryLength })
+      .from(users)
+      .where(
+        and(
+          eq(users.authIssuer, identity.iss),
+          eq(users.authSubject, identity.sub),
+        ),
+      );
+    return user;
+  }
+
+  private visibleInFeed(userId: string, topicId?: string) {
+    return and(
+      eq(events.summaryVersion, events.version),
+      exists(this.matchingTopics(userId, topicId)),
+    );
+  }
+
+  private matchingTopics(userId: string, filterTopicId?: string, ids = false) {
+    const db = this.database.db;
+    const field = ids ? topics.id : topics.topicText;
+    return db
+      .selectDistinct({ value: field })
+      .from(userTopics)
+      .innerJoin(topics, eq(topics.id, userTopics.topicId))
+      .innerJoin(
+        topicEvents,
+        and(
+          eq(topicEvents.topicId, topics.id),
+          eq(topicEvents.criteriaVersion, topics.criteriaVersion),
+        ),
+      )
+      .where(
+        and(
+          eq(userTopics.userId, userId),
+          filterTopicId === undefined
+            ? undefined
+            : eq(userTopics.topicId, filterTopicId),
+          eq(topicEvents.eventId, events.id),
+          eq(topicEvents.eventVersion, events.version),
+          eq(topicEvents.isMatch, true),
+          or(
+            eq(userTopics.criticalOnly, false),
+            eq(topicEvents.isCritical, true),
+          ),
+        ),
+      )
+      .orderBy(asc(field));
+  }
+
+  private readForUser(userId?: string) {
+    return userId === undefined
+      ? sql`false`
+      : and(
+          eq(userEventReads.userId, userId),
+          eq(userEventReads.eventId, events.id),
+        );
+  }
+
   private async findWithArticles(
     condition?: SQL,
     topicNames = sql<string[]>`ARRAY[]::text[]`,
-  ): Promise<(EventWithArticles & { topics: string[] })[]> {
+    userId?: string,
+  ): Promise<FeedEvent[]> {
     const rows = await this.database.db
       .select({
         event: {
@@ -235,6 +297,7 @@ export class EventsRepository {
           firstSeenAt: events.firstSeenAt,
           lastMaterialUpdateAt: events.lastMaterialUpdateAt,
           topics: topicNames,
+          readAt: userEventReads.readAt,
         },
         article: {
           id: articles.id,
@@ -247,6 +310,7 @@ export class EventsRepository {
         },
       })
       .from(events)
+      .leftJoin(userEventReads, this.readForUser(userId))
       .leftJoin(eventArticles, eq(events.id, eventArticles.eventId))
       .leftJoin(articles, eq(eventArticles.articleId, articles.id))
       .where(condition)
@@ -256,7 +320,7 @@ export class EventsRepository {
         asc(articles.id),
       );
 
-    const grouped = new Map<string, EventWithArticles & { topics: string[] }>();
+    const grouped = new Map<string, FeedEvent>();
     for (const { event, article } of rows) {
       let entry = grouped.get(event.id);
       if (!entry) {

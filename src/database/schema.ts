@@ -325,6 +325,23 @@ export const events = pgTable(
   ],
 );
 
+export const userEventReads = pgTable(
+  'user_event_reads',
+  {
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    eventId: uuid('event_id')
+      .notNull()
+      .references(() => events.id, { onDelete: 'cascade' }),
+    readAt: timestamptz('read_at').notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.eventId] }),
+    index('user_event_reads_event_idx').on(t.eventId),
+  ],
+);
+
 export const eventArticles = pgTable(
   'event_articles',
   {

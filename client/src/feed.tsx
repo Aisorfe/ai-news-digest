@@ -24,43 +24,10 @@ import { CreateTopicModal } from './create-topic-modal';
 import { DeleteTopicModal } from './delete-topic-modal';
 import { WorkerStatusModal } from './worker-status-modal';
 import { EventHeading } from './event-heading';
+import { useWebFeedReadQueue, useMarkCardRead } from './feed-read';
 const showTopicSearch = false;
 
 type TopicSort = 'created' | 'events' | 'unread';
-
-function readFeedUnread(key: string) {
-  const known = new Set<string>();
-  const pending = new Map<string | undefined, Set<string>>();
-  try {
-    const saved = JSON.parse(localStorage.getItem(key) ?? 'null');
-    for (const id of Array.isArray(saved?.known) ? saved.known : []) {
-      if (typeof id === 'string') known.add(id);
-    }
-    for (const entry of Array.isArray(saved?.pending) ? saved.pending : []) {
-      if (!Array.isArray(entry)) continue;
-      const [name, ids] = entry;
-      if ((name === null || typeof name === 'string') && Array.isArray(ids)) {
-        pending.set(
-          name ?? undefined,
-          new Set(ids.filter((id) => typeof id === 'string')),
-        );
-      }
-    }
-    return { known, pending, baseline: saved?.baseline === true };
-  } catch {
-    return { known, pending, baseline: false };
-  }
-}
-
-function topicsWithPendingEvents(
-  pending: Map<string | undefined, Set<string>>,
-) {
-  return new Set(
-    [...pending].flatMap(([name, ids]) =>
-      name !== undefined && ids.size > 0 ? [name] : [],
-    ),
-  );
-}
 
 function readFeedPreferences(key: string) {
   try {
@@ -89,13 +56,29 @@ function readFeedPreferences(key: string) {
   }
 }
 
-function EventCard({ event, isNew }: { event: FeedEvent; isNew: boolean }) {
+function EventCard({
+  event,
+  unread,
+  keepNew,
+  markRead,
+}: {
+  event: FeedEvent;
+  unread: boolean;
+  keepNew: boolean;
+  markRead: (id: string) => void;
+}) {
+  const card = useRef<HTMLElement>(null);
+  useMarkCardRead(card, event.id, unread, markRead);
+  const isNew = unread || keepNew;
   const [detailsOpen, setDetailsOpen] = useState(false);
   const detailsId = `event-details-${event.id}`;
   const eventDate = getEventDate(event);
 
   return (
-    <article className={isNew ? 'event-card event-card-new' : 'event-card'}>
+    <article
+      ref={card}
+      className={isNew ? 'event-card event-card-new' : 'event-card'}
+    >
       <div className="event-meta">
         <div className="event-topics">
           {isHotEvent(event) && (
@@ -171,7 +154,20 @@ function EventCard({ event, isNew }: { event: FeedEvent; isNew: boolean }) {
 export function Feed() {
   const { apiFetch, name, logout, preferenceScope } = useSession();
   const preferencesKey = `ai-news-digest:feed:${preferenceScope}`;
-  const unreadKey = `${preferencesKey}:unread`;
+  const { optimisticReads, markRead } = useWebFeedReadQueue(
+    apiFetch,
+    preferenceScope ? `${preferencesKey}:read-queue` : '',
+  );
+  const [readInCurrentTopic, setReadInCurrentTopic] = useState(
+    () => new Set<string>(),
+  );
+  const markReadInCurrentTopic = useCallback(
+    (id: string) => {
+      markRead(id);
+      setReadInCurrentTopic((previous) => new Set(previous).add(id));
+    },
+    [markRead],
+  );
   const [initialPreferences] = useState(() =>
     preferenceScope ? readFeedPreferences(preferencesKey) : undefined,
   );
@@ -203,36 +199,9 @@ export function Feed() {
   const nextPageMarker = useRef<HTMLDivElement>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreError, setMoreError] = useState(false);
-  const [initialUnread] = useState(() => readFeedUnread(unreadKey));
-  const knownEventIds = useRef(initialUnread.known);
-  const pendingNewEvents = useRef(initialUnread.pending);
   const [sidebar, setSidebar] = useState<FeedSidebar>();
-  const hasFeedBaseline = useRef(initialUnread.baseline);
-  const [unreadTopics, setUnreadTopics] = useState(() =>
-    topicsWithPendingEvents(initialUnread.pending),
-  );
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
-
-  const syncUnread = useCallback(() => {
-    setUnreadTopics(topicsWithPendingEvents(pendingNewEvents.current));
-    if (!preferenceScope) return;
-    try {
-      localStorage.setItem(
-        unreadKey,
-        JSON.stringify({
-          baseline: hasFeedBaseline.current,
-          known: [...knownEventIds.current],
-          pending: [...pendingNewEvents.current].map(([name, ids]) => [
-            name,
-            [...ids],
-          ]),
-        }),
-      );
-    } catch {
-      // The feed remains usable when browser storage is disabled.
-    }
-  }, [preferenceScope, unreadKey]);
 
   useEffect(() => {
     if (!preferenceScope || restoringTopic) return;
@@ -281,7 +250,6 @@ export function Feed() {
   }, [apiFetch, revision, restoringTopic]);
 
   const selectedTopic = topics.find(({ id }) => id === topicId);
-  const selectedTopicName = selectedTopic?.text;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -292,20 +260,7 @@ export function Feed() {
       try {
         const index = await getFeedSidebar(apiFetch, controller.signal);
         if (controller.signal.aborted) return;
-        for (const event of index.events) {
-          if (knownEventIds.current.has(event.id)) continue;
-          knownEventIds.current.add(event.id);
-          if (!hasFeedBaseline.current) continue;
-          for (const name of [undefined, ...event.topics]) {
-            const pending =
-              pendingNewEvents.current.get(name) ?? new Set<string>();
-            pending.add(event.id);
-            pendingNewEvents.current.set(name, pending);
-          }
-        }
-        hasFeedBaseline.current = true;
         setSidebar(index);
-        syncUnread();
       } catch {
         // Keep the last successful index until the next refresh.
       } finally {
@@ -320,7 +275,7 @@ export function Feed() {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', refreshIndex);
     };
-  }, [apiFetch, revision, syncUnread]);
+  }, [apiFetch, revision]);
 
   const feedKey = JSON.stringify([topicId, sort, hotOnly]);
   useEffect(() => {
@@ -422,6 +377,13 @@ export function Feed() {
     return () => observer.disconnect();
   }, [feedKey, hasNextPage, loadingMore, moreError, currentPage]);
 
+  const unreadTopics = new Set<string>();
+  const sidebarReadIds = new Set<string>();
+  for (const { id, readAt, topics } of sidebar?.events ?? []) {
+    if (readAt != null) sidebarReadIds.add(id);
+    else if (!optimisticReads.has(id))
+      for (const topic of topics) unreadTopics.add(topic);
+  }
   const topicCounts = new Map(Object.entries(sidebar?.counts ?? {}));
   const refresh = () => setRevision((value) => value + 1);
   const topicSortRank = (topic: Topic) => {
@@ -452,12 +414,8 @@ export function Feed() {
       feedTitle.current?.focus();
     }
     if (nextTopicId === topicId) return;
-    if (!error && currentPage) {
-      const pending = pendingNewEvents.current.get(selectedTopicName);
-      for (const { id } of visibleEvents) pending?.delete(id);
-      syncUnread();
-    }
     setError(undefined);
+    setReadInCurrentTopic(new Set());
     setTopicId(nextTopicId);
   };
 
@@ -709,11 +667,13 @@ export function Feed() {
                 <EventCard
                   key={event.id}
                   event={event}
-                  isNew={
-                    pendingNewEvents.current
-                      .get(selectedTopicName)
-                      ?.has(event.id) === true
+                  unread={
+                    event.readAt == null &&
+                    !sidebarReadIds.has(event.id) &&
+                    !optimisticReads.has(event.id)
                   }
+                  keepNew={readInCurrentTopic.has(event.id)}
+                  markRead={markReadInCurrentTopic}
                 />
               ))
             )}
@@ -753,7 +713,7 @@ export function Feed() {
             setTopics((previous) =>
               previous.filter((topic) => topic.id !== id),
             );
-            setTopicId((previous) => (previous === id ? undefined : previous));
+            if (topicId === id) selectTopic(undefined);
             setTopicToDelete(undefined);
             refresh();
           }}

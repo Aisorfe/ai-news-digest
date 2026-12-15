@@ -1,0 +1,26 @@
+meta {
+  name: Mark entire feed read
+  type: http
+  seq: 26
+}
+
+post {
+  url: {{baseUrl}}/users/me/feed/read/all
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+tests {
+  test("Returns the IDs of all marked events", function () {
+    expect(res.status).to.equal(200);
+    expect(res.body.eventIds).to.be.an("array");
+  });
+}
+
+docs {
+  Marks every visible event in the authenticated user's feed.
+}

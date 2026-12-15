@@ -1,9 +1,14 @@
 import {
   BadRequestException,
+  Body,
   Controller,
   Get,
+  HttpCode,
+  HttpStatus,
+  Param,
   ParseEnumPipe,
   ParseUUIDPipe,
+  Post,
   Query,
   UseGuards,
 } from '@nestjs/common';
@@ -19,6 +24,48 @@ import {
 @UseGuards(AuthGuard)
 export class FeedController {
   constructor(private readonly events: EventsRepository) {}
+
+  @Post('read')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async markRead(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() body: { eventIds?: unknown } | undefined,
+  ) {
+    const eventIds = body?.eventIds;
+    if (
+      !Array.isArray(eventIds) ||
+      eventIds.length < 1 ||
+      eventIds.length > 50 ||
+      !eventIds.every(
+        (id) =>
+          typeof id === 'string' &&
+          /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id),
+      )
+    ) {
+      throw new BadRequestException('eventIds must contain 1 to 50 UUIDs');
+    }
+
+    await this.events.markRead(user, {
+      eventIds: [...new Set<string>(eventIds)],
+    });
+  }
+
+  @Post('topics/:topicId/read')
+  @HttpCode(HttpStatus.OK)
+  async markTopicRead(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('topicId', ParseUUIDPipe) topicId: string,
+  ) {
+    const eventIds = await this.events.markRead(user, { topicId });
+    return { eventIds };
+  }
+
+  @Post('read/all')
+  @HttpCode(HttpStatus.OK)
+  async markAllRead(@CurrentUser() user: AuthenticatedUser) {
+    const eventIds = await this.events.markRead(user, { all: true });
+    return { eventIds };
+  }
 
   @Get()
   list(

@@ -64,6 +64,13 @@
       "when": 1797367395982,
       "tag": "0008_last_article_ranking_at",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797368220263,
+      "tag": "0009_user_event_reads",
+      "breakpoints": true
     }
   ]
 }

@@ -1,6 +1,7 @@
 export const iconPaths = {
   add: 'M12 5v14M5 12h14',
   close: 'm6 6 12 12M18 6 6 18',
+  doubleCheck: 'm2 12 4 4L16 6m-5 9 2 2L22 8',
   chevron: 'm6 9 6 6 6-6',
   calendar: 'M8 3v4m8-4v4M4 10h16M4 5h16v16H4z',
   sort: 'M4 6h9M4 11h7M4 16h5m8-10v12m-4-4 4 4 4-4',
