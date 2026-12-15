@@ -1,3 +1,5 @@
+import type { LlmResponseMetadata } from './llm.types';
+
 export interface EmbeddingRequest {
   input: string;
   model?: string;
@@ -6,5 +8,8 @@ export interface EmbeddingRequest {
 }
 
 export abstract class EmbeddingClient {
-  abstract embed(request: EmbeddingRequest): Promise<number[]>;
+  abstract embed(
+    request: EmbeddingRequest,
+    onCompletion?: (metadata: LlmResponseMetadata) => void,
+  ): Promise<number[]>;
 }

@@ -31,10 +31,42 @@ const { RssWorkerService } = require('../dist/rss-worker/rss-worker.service');
 const {
   TopicEventRepository,
 } = require('../dist/rss-worker/topic-event.repository');
+const {
+  RankingService,
+  validateRanking,
+} = require('../dist/rss-worker/ranking.service');
+const {
+  ArticleProcessingRepository,
+} = require('../dist/rss-worker/article-processing.repository');
+const {
+  ArticleEventSummarizer,
+} = require('../dist/rss-worker/article-event.summarizer');
+const { WorkerStatusController } = require('../dist/worker-status.controller');
+const {
+  ArticleEventMatcher,
+} = require('../dist/rss-worker/article-event.matcher');
+const {
+  ArticleSummaryEmbedder,
+} = require('../dist/rss-worker/article-summary.embedder');
+const {
+  RouterAiTopicQueryGenerator,
+} = require('../dist/topics/routerai-topic-query.generator');
 const { TopicEventMatcher } = require('../dist/rss-worker/topic-event-matcher');
 Logger.overrideLogger(false);
 const denied = (error) =>
   ['EPERM', 'EACCES'].includes(error.code) || error.errors?.some(denied);
+
+test('article ranking accepts empty results and rejects duplicates, unknown IDs and excess IDs', () => {
+  const ids = ['a', 'b', 'c'];
+  assert.deepEqual([...validateRanking({ rankedArticleIds: [] }, ids, 2)], []);
+  assert.deepEqual(
+    [...validateRanking({ rankedArticleIds: ['b', 'a'] }, ids, 2)],
+    ['b', 'a'],
+  );
+  for (const rankedArticleIds of [['a', 'a'], ['unknown'], ['a', 'b', 'c']]) {
+    assert.throws(() => validateRanking({ rankedArticleIds }, ids, 2));
+  }
+});
 
 function xml(links) {
   const pubDate = new Date(Date.now() - 60_000).toUTCString();
@@ -156,12 +188,15 @@ test(
         '0002_purple_thena.sql',
         '0003_swift_thing.sql',
         '0004_article_summaries.sql',
+        '0005_topic_article_rankings.sql',
+        '0006_llm_usage.sql',
+        '0007_all_llm_usage_stages.sql',
       ]) {
         await pool.query(
           readFileSync(
             path.join(__dirname, '../drizzle', migrationName),
             'utf8',
-          ),
+          ).replaceAll('"public".', `"${schema}".`),
         );
       }
       const repository = new RssWorkerRepository({ db: drizzle(pool) });
@@ -190,7 +225,7 @@ test(
       };
       const reset = async () => {
         await pool.query(
-          'TRUNCATE users,topics,search_queries,articles,events,google_news_link_cache CASCADE',
+          'TRUNCATE users,topics,search_queries,articles,events,google_news_link_cache,llm_usage CASCADE',
         );
         calls.clear();
         articleRequests = 0;
@@ -720,6 +755,227 @@ test(
           assert.ok(row.next_poll_at.getTime() >= before + 50);
           assert.deepEqual(await counts(), { articles: 0, links: 0 });
           await worker.beforeApplicationShutdown();
+        },
+      );
+
+      await t.test(
+        'rankings combine queries and gate article and topic processing',
+        async () => {
+          await reset();
+          const first = await addTopic('first');
+          const second = await addTopic('second');
+          const query = await addQuery(
+            'already-polled',
+            'google_news_rss',
+            '2099-01-01',
+          );
+          const otherQuery = await addQuery('due-now');
+          await link(query, first);
+          await link(otherQuery, first);
+          await link(query, second);
+          const [{ id: selected }, { id: rejected }] = (
+            await pool.query(`
+          INSERT INTO articles (canonical_url, title, publisher, published_at)
+          VALUES ('https://example/selected','Selected','Publisher',now()),
+            ('https://example/rejected','Rejected','Publisher',now()),
+            ('https://example/stale','Stale','Publisher',now() - interval '2 days')
+          RETURNING id
+        `)
+          ).rows;
+          await pool.query(
+            'INSERT INTO query_articles (search_query_id, article_id) SELECT $1,id FROM articles',
+            [query],
+          );
+          await pool.query(
+            'INSERT INTO query_articles (search_query_id, article_id) VALUES ($1,$2)',
+            [otherQuery, selected],
+          );
+
+          const database = { db: drizzle(pool) };
+          const processing = new ArticleProcessingRepository(database);
+          const matching = new TopicEventRepository(database);
+          const ranking = new RankingService(
+            new ConfigService({ ROUTERAI_API_KEY: 'test' }),
+            database,
+          );
+          const requests = [];
+          let secondResponse = [selected, selected];
+          const from = new Date();
+          ranking.client = {
+            completeJson: async ({ messages }, onCompletion) => {
+              const payload = JSON.parse(messages[1].content);
+              requests.push(payload);
+              onCompletion({
+                model: 'test-model',
+                usage: {
+                  prompt_tokens: 10,
+                  completion_tokens: 2,
+                  total_tokens: 12,
+                },
+              });
+              return {
+                rankedArticleIds:
+                  payload.topic === 'first' ? [selected] : secondResponse,
+              };
+            },
+          };
+
+          assert.deepEqual(await processing.claim(10, 300000, true), []);
+          assert.deepEqual(
+            await Promise.all([
+              ranking.rankNextTopic(),
+              ranking.rankNextTopic(),
+            ]),
+            [true, true],
+          );
+          assert.deepEqual(requests.map(({ topic }) => topic).sort(), [
+            'first',
+            'second',
+          ]);
+          for (const request of requests) {
+            assert.equal(request.limit, 2);
+            assert.deepEqual(
+              new Set(request.articles.map(({ id }) => id)),
+              new Set([selected, rejected]),
+            );
+            assert.equal(request.articles.length, 2);
+          }
+
+          const claims = await processing.claim(10, 300000, true);
+          assert.deepEqual(
+            claims.map(({ id }) => id),
+            [selected],
+          );
+          await processing.complete(claims[0], {
+            extractedText: 'Body',
+            summaryShort: 'Short',
+            summaryStandard: 'Standard summary',
+            eventTitle: 'Event',
+            embedding: Array(1024).fill(1),
+          });
+          assert.deepEqual(
+            (await matching.findPending(10, undefined, true)).map(
+              ({ topicId }) => topicId,
+            ),
+            [first],
+          );
+          assert.equal((await matching.findPending(10)).length, 2);
+
+          secondResponse = [selected];
+          await pool.query('UPDATE topics SET next_article_ranking_at = now()');
+          assert.equal(await ranking.rankNextTopic(), true);
+          assert.equal(await ranking.rankNextTopic(), true);
+          assert.deepEqual(
+            requests.slice(2).map(({ topic }) => topic),
+            ['second'],
+          );
+          assert.deepEqual(await processing.claim(10, 300000, true), []);
+          assert.equal(
+            (await matching.findPending(10, undefined, true)).length,
+            2,
+          );
+
+          await pool.query('UPDATE topics SET next_article_ranking_at = now()');
+          assert.deepEqual(
+            await Promise.all([
+              ranking.rankNextTopic(),
+              ranking.rankNextTopic(),
+            ]),
+            [true, true],
+          );
+          assert.equal(requests.length, 3);
+          const summarizer = new ArticleEventSummarizer(
+            new ConfigService({ ROUTERAI_API_KEY: 'test' }),
+            {
+              completeJson: async () => ({
+                short: 'Short',
+                standard: 'Standard',
+              }),
+            },
+            database,
+          );
+          await summarizer.summarize({ title: 'Headline', body: 'Body' });
+
+          const modelConfig = new ConfigService({ ROUTERAI_API_KEY: 'test' });
+          const metadata = {
+            model: 'test-model',
+            usage: { prompt_tokens: 4, completion_tokens: 1, total_tokens: 5 },
+          };
+          await new RouterAiTopicQueryGenerator(
+            modelConfig,
+            {
+              completeJson: async (_request, onCompletion) => {
+                onCompletion(metadata);
+                return {};
+              },
+            },
+            database,
+          ).generate('New topic');
+          const articleMatcher = new ArticleEventMatcher(
+            modelConfig,
+            {
+              complete: async () => ({ ...metadata, content: 'null' }),
+            },
+            database,
+          );
+          await articleMatcher.match('Summary', []);
+          await articleMatcher.match('Summary', [
+            { id: 'existing', summaryStandard: 'Event' },
+          ]);
+          await new TopicEventMatcher(
+            modelConfig,
+            {
+              complete: async () => ({
+                ...metadata,
+                content: '{"isMatch":true}',
+              }),
+            },
+            database,
+          ).match('Summary', {}, new AbortController().signal);
+          await new ArticleSummaryEmbedder(
+            modelConfig,
+            {
+              embed: async (_request, onCompletion) => {
+                onCompletion({
+                  model: 'embed-model',
+                  usage: { prompt_tokens: 7, total_tokens: 7 },
+                });
+                return [1];
+              },
+            },
+            database,
+          ).embed('Summary');
+
+          const status = new WorkerStatusController(database);
+          const to = new Date(Date.now() + 1000).toISOString();
+          await pool.query(
+            "INSERT INTO llm_usage (requested_at, stage, total_tokens) VALUES ($1,'ranking',999),($2,'ranking',999)",
+            [new Date(from.getTime() - 1), to],
+          );
+          const { llmUsage } = await status.status(from.toISOString(), to);
+          assert.deepEqual(llmUsage.total, {
+            calls: 8,
+            callsWithoutUsage: 1,
+            promptTokens: 49,
+            completionTokens: 9,
+            totalTokens: 58,
+          });
+          assert.equal(llmUsage.byStage.ranking.totalTokens, 36);
+          assert.equal(llmUsage.byStage.summarization.totalTokens, null);
+          for (const stage of [
+            'topic_generation',
+            'article_event_matching',
+            'topic_event_matching',
+          ]) {
+            assert.equal(llmUsage.byStage[stage].calls, 1);
+            assert.equal(llmUsage.byStage[stage].totalTokens, 5);
+          }
+          assert.equal(llmUsage.byStage.embedding.totalTokens, 7);
+          assert.equal(llmUsage.byStage.embedding.completionTokens, null);
+          assert.equal((await status.status()).llmUsage, undefined);
+          await assert.rejects(() => status.status(from.toISOString()), {
+            status: 400,
+          });
         },
       );
 

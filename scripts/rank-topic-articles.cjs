@@ -1,5 +1,7 @@
 require('reflect-metadata');
 const { readFileSync } = require('node:fs');
+const { Logger } = require('@nestjs/common');
+const { drizzle } = require('drizzle-orm/node-postgres');
 const { ConfigService } = require('@nestjs/config');
 const { Client } = require('pg');
 const {
@@ -32,7 +34,6 @@ async function main() {
 
   const db = new Client({ connectionString: process.env.DATABASE_URL });
   await db.connect();
-  let articles;
   try {
     const { rows } = await db.query(
       `SELECT DISTINCT a.id, a.title, a.canonical_url AS url, a.summary_standard AS summary
@@ -44,52 +45,65 @@ async function main() {
        ORDER BY a.id`,
       [topic],
     );
-    articles = rows;
+    const articles = rows;
+    if (!articles.length) throw new Error('No articles found for this topic');
+
+    Logger.overrideLogger(['error', 'warn']);
+    const embedder = new ArticleSummaryEmbedder(
+      new ConfigService(),
+      undefined,
+      {
+        db: drizzle(db),
+      },
+    );
+    const embedding = await embedder.embed(text);
+    const results = [];
+    let failed = false;
+    for (const { id, title, url, summary } of articles) {
+      const article = {
+        id,
+        title,
+        url,
+        ...(field === 'summary' && { summary }),
+      };
+      const input =
+        field === 'title' ? (title === url ? null : title) : summary;
+      if (!input?.trim()) {
+        results.push({ ...article, similarity: null, status: `no_${field}` });
+        continue;
+      }
+      try {
+        const similarity = cosine(embedding, await embedder.embed(input));
+        results.push({
+          ...article,
+          similarity,
+          status: similarity === null ? 'zero_vector' : 'scored',
+        });
+      } catch (error) {
+        failed = true;
+        results.push({
+          ...article,
+          similarity: null,
+          status: 'embedding_failed',
+        });
+        console.error(`Embedding failed for article ${id}: ${error.message}`);
+      }
+    }
+
+    results.sort(
+      (a, b) => (b.similarity ?? -Infinity) - (a.similarity ?? -Infinity),
+    );
+    console.log(
+      JSON.stringify(
+        { topic, field, model: embedder.model, embedding, articles: results },
+        null,
+        2,
+      ),
+    );
+    if (failed) process.exitCode = 1;
   } finally {
     await db.end();
   }
-  if (!articles.length) throw new Error('No articles found for this topic');
-
-  const embedder = new ArticleSummaryEmbedder(new ConfigService());
-  const embedding = await embedder.embed(text);
-  const results = [];
-  let failed = false;
-  for (const { id, title, url, summary } of articles) {
-    const article = { id, title, url, ...(field === 'summary' && { summary }) };
-    const input = field === 'title' ? (title === url ? null : title) : summary;
-    if (!input?.trim()) {
-      results.push({ ...article, similarity: null, status: `no_${field}` });
-      continue;
-    }
-    try {
-      const similarity = cosine(embedding, await embedder.embed(input));
-      results.push({
-        ...article,
-        similarity,
-        status: similarity === null ? 'zero_vector' : 'scored',
-      });
-    } catch (error) {
-      failed = true;
-      results.push({
-        ...article,
-        similarity: null,
-        status: 'embedding_failed',
-      });
-      console.error(`Embedding failed for article ${id}: ${error.message}`);
-    }
-  }
-
-  results.sort(
-    (a, b) => (b.similarity ?? -Infinity) - (a.similarity ?? -Infinity),
-  );
-  console.log(
-    JSON.stringify(
-      { topic, field, model: embedder.model, embedding, articles: results },
-      null,
-      2,
-    ),
-  );
-  if (failed) process.exitCode = 1;
 }
 
 main().catch((error) => {

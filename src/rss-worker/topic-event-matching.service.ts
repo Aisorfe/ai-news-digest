@@ -1,4 +1,6 @@
 import { BeforeApplicationShutdown, Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { rssWorkerSettings } from './rss-worker.config';
 import { setTimeout as delay } from 'node:timers/promises';
 import { LlmClientError } from '../llm/llm.errors';
 import { TopicEventRepository } from './topic-event.repository';
@@ -10,6 +12,7 @@ const cycleMs = 5000;
 @Injectable()
 export class TopicEventMatchingService implements BeforeApplicationShutdown {
   private readonly logger = new Logger(TopicEventMatchingService.name);
+  private readonly rankingEnabled;
   private readonly abort = new AbortController();
   private loop?: Promise<void>;
   private after?: { eventId: string; topicId: string };
@@ -17,7 +20,10 @@ export class TopicEventMatchingService implements BeforeApplicationShutdown {
   constructor(
     private readonly repository: TopicEventRepository,
     private readonly matcher: TopicEventMatcher,
-  ) {}
+    config: ConfigService,
+  ) {
+    this.rankingEnabled = rssWorkerSettings(config).RSS_ARTICLE_RANKING_ENABLED;
+  }
 
   run(): Promise<void> {
     this.loop ??= this.runLoop();
@@ -41,7 +47,11 @@ export class TopicEventMatchingService implements BeforeApplicationShutdown {
   }
 
   private async processPage(signal: AbortSignal): Promise<void> {
-    const candidates = await this.repository.findPending(pageSize, this.after);
+    const candidates = await this.repository.findPending(
+      pageSize,
+      this.after,
+      this.rankingEnabled,
+    );
     for (const candidate of candidates) {
       if (signal.aborted) return;
       const { topicId, criteriaVersion, eventId, eventVersion } = candidate;

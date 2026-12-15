@@ -10,6 +10,13 @@ export function readRssWorkerConfig(config: Record<string, unknown>) {
     }
     return value;
   };
+  const rankingEnabled = config.RSS_ARTICLE_RANKING_ENABLED ?? false;
+  if (
+    typeof rankingEnabled !== 'boolean' &&
+    rankingEnabled !== 'true' &&
+    rankingEnabled !== 'false'
+  )
+    throw new Error('RSS_ARTICLE_RANKING_ENABLED must be true or false');
   const source = config.SEARCH_SOURCE ?? 'google_news_rss';
   if (typeof source !== 'string' || !source.trim())
     throw new Error('SEARCH_SOURCE must be a non-empty string');
@@ -26,6 +33,17 @@ export function readRssWorkerConfig(config: Record<string, unknown>) {
     throw new Error('RSS_RETRY_MAX_MS must be >= RSS_RETRY_BASE_MS');
   return {
     SEARCH_SOURCE: source.trim(),
+    RSS_ARTICLE_RANKING_ENABLED:
+      rankingEnabled === true || rankingEnabled === 'true',
+    RSS_ARTICLE_RANKING_INTERVAL_MS: integer(
+      'RSS_ARTICLE_RANKING_INTERVAL_MS',
+      3600000,
+    ),
+    RSS_ARTICLE_RANKING_MIN_LIMIT: integer(
+      'RSS_ARTICLE_RANKING_MIN_LIMIT',
+      3,
+      Number.MAX_SAFE_INTEGER,
+    ),
     GOOGLE_NEWS_RSS_URL: httpUrl(feedUrl),
     GOOGLE_NEWS_SOCS: consent,
     RSS_POLL_INTERVAL_MS: integer('RSS_POLL_INTERVAL_MS', 3600000),
@@ -70,6 +88,9 @@ export function rssWorkerSettings(config: {
         'GOOGLE_NEWS_RSS_URL',
         'GOOGLE_NEWS_SOCS',
         'RSS_POLL_INTERVAL_MS',
+        'RSS_ARTICLE_RANKING_ENABLED',
+        'RSS_ARTICLE_RANKING_INTERVAL_MS',
+        'RSS_ARTICLE_RANKING_MIN_LIMIT',
         'RSS_WORKER_BATCH_SIZE',
         'RSS_WORKER_CYCLE_MS',
         'RSS_SOURCE_MIN_INTERVAL_MS',

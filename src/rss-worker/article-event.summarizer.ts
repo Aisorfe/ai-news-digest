@@ -1,9 +1,11 @@
-import { Injectable, Optional } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { DatabaseService } from '../database/database.service';
 import { LlmClient } from '../llm/llm-client';
 import { LlmClientError } from '../llm/llm.errors';
 import { RouterAiLlmClient } from '../llm/routerai-llm.client';
 import { articleEventSettings } from './article-event.config';
+import { trackLlmCall } from '../llm/llm-usage';
 import { ARTICLE_SUMMARY_SYSTEM_PROMPT } from './article-event.prompt';
 
 export interface ArticleEventInput {
@@ -14,10 +16,15 @@ export interface ArticleEventInput {
 
 @Injectable()
 export class ArticleEventSummarizer {
+  private readonly logger = new Logger(ArticleEventSummarizer.name);
   private readonly settings;
   private readonly client: LlmClient;
 
-  constructor(config: ConfigService, @Optional() client?: LlmClient) {
+  constructor(
+    config: ConfigService,
+    @Optional() client?: LlmClient,
+    @Optional() private readonly database?: DatabaseService,
+  ) {
     this.settings = articleEventSettings(config);
     this.client = client ?? new RouterAiLlmClient(config);
   }
@@ -25,23 +32,33 @@ export class ArticleEventSummarizer {
   async summarize(
     input: ArticleEventInput,
   ): Promise<{ short: string; standard: string }> {
-    const result = await this.client.completeJson({
-      reasoningEffort: 'none',
-      messages: [
-        { role: 'system', content: ARTICLE_SUMMARY_SYSTEM_PROMPT },
-        {
-          role: 'user',
-          content: JSON.stringify({
-            title: input.title,
-            publicationTimestamp: input.publishedAt?.toISOString() ?? null,
-            articleBody: input.body.slice(
-              0,
-              this.settings.ARTICLE_LLM_MAX_CHARS,
-            ),
-          }),
-        },
-      ],
-    });
+    const result = await trackLlmCall(
+      this.logger,
+      this.database?.db,
+      'summarization',
+      (onCompletion) =>
+        this.client.completeJson(
+          {
+            reasoningEffort: 'none',
+            messages: [
+              { role: 'system', content: ARTICLE_SUMMARY_SYSTEM_PROMPT },
+              {
+                role: 'user',
+                content: JSON.stringify({
+                  title: input.title,
+                  publicationTimestamp:
+                    input.publishedAt?.toISOString() ?? null,
+                  articleBody: input.body.slice(
+                    0,
+                    this.settings.ARTICLE_LLM_MAX_CHARS,
+                  ),
+                }),
+              },
+            ],
+          },
+          onCompletion,
+        ),
+    );
     if (
       result === null ||
       typeof result !== 'object' ||

@@ -1,8 +1,16 @@
-import { Controller, Get, Header, UseGuards } from '@nestjs/common';
+import {
+  BadRequestException,
+  Controller,
+  Get,
+  Header,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { open } from 'node:fs/promises';
 import { AuthGuard } from './auth/auth';
 import { DatabaseService } from './database/database.service';
+import { readWorkerLlmUsage } from './worker-llm-usage';
 
 type RssStatusRow = {
   source: string;
@@ -49,6 +57,28 @@ async function readWorkerActivity() {
   }
 }
 
+function parsePeriod(from: unknown, to: unknown) {
+  if (from === undefined && to === undefined) return null;
+  const iso =
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/;
+  if (
+    typeof from !== 'string' ||
+    typeof to !== 'string' ||
+    !iso.test(from) ||
+    !iso.test(to)
+  ) {
+    throw new BadRequestException(
+      'Provide both from and to as ISO timestamps with a timezone',
+    );
+  }
+  const start = Date.parse(from);
+  const end = Date.parse(to);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start >= end) {
+    throw new BadRequestException('from must be earlier than to');
+  }
+  return { start, end };
+}
+
 @Controller('worker/status')
 @UseGuards(AuthGuard)
 export class WorkerStatusController {
@@ -56,8 +86,9 @@ export class WorkerStatusController {
 
   @Get()
   @Header('Cache-Control', 'no-store')
-  async status() {
-    const [activity, rss, articles] = await Promise.all([
+  async status(@Query('from') from?: string, @Query('to') to?: string) {
+    const period = parsePeriod(from, to);
+    const [activity, rss, articles, llmUsage] = await Promise.all([
       readWorkerActivity(),
       this.database.db.execute<RssStatusRow>(sql`
         SELECT q.source,
@@ -84,6 +115,9 @@ export class WorkerStatusController {
         SELECT processing_status AS status, count(*)::int AS count
         FROM articles GROUP BY processing_status
       `),
+      period
+        ? readWorkerLlmUsage(this.database.db, period.start, period.end)
+        : undefined,
     ]);
 
     return {
@@ -106,6 +140,7 @@ export class WorkerStatusController {
           articles.rows.map(({ status, count }) => [status, count]),
         ),
       },
+      ...(llmUsage && { llmUsage }),
     };
   }
 }

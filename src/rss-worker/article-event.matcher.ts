@@ -1,5 +1,7 @@
-import { Injectable, Optional } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { DatabaseService } from '../database/database.service';
+import { trackLlmCall } from '../llm/llm-usage';
 import { LlmClient } from '../llm/llm-client';
 import { LlmClientError } from '../llm/llm.errors';
 import { RouterAiLlmClient } from '../llm/routerai-llm.client';
@@ -13,9 +15,14 @@ export type EventMatchCandidate = Pick<
 
 @Injectable()
 export class ArticleEventMatcher {
+  private readonly logger = new Logger(ArticleEventMatcher.name);
   private readonly client: LlmClient;
 
-  constructor(config: ConfigService, @Optional() client?: LlmClient) {
+  constructor(
+    config: ConfigService,
+    @Optional() client?: LlmClient,
+    @Optional() private readonly database?: DatabaseService,
+  ) {
     this.client = client ?? new RouterAiLlmClient(config);
   }
 
@@ -24,22 +31,31 @@ export class ArticleEventMatcher {
     candidates: readonly EventMatchCandidate[],
   ): Promise<string | null> {
     if (!candidates.length) return null;
-    const completion = await this.client.complete({
-      temperature: 0,
-      messages: [
-        { role: 'system', content: ARTICLE_EVENT_MATCHER_SYSTEM_PROMPT },
-        {
-          role: 'user',
-          content: JSON.stringify({
-            article: { summary_standard: articleSummary },
-            events: candidates.map((event) => ({
-              id: event.id,
-              standard_summary: event.summaryStandard,
-            })),
-          }),
-        },
-      ],
-    });
+    const completion = await trackLlmCall(
+      this.logger,
+      this.database?.db,
+      'article_event_matching',
+      async (onCompletion) => {
+        const completion = await this.client.complete({
+          temperature: 0,
+          messages: [
+            { role: 'system', content: ARTICLE_EVENT_MATCHER_SYSTEM_PROMPT },
+            {
+              role: 'user',
+              content: JSON.stringify({
+                article: { summary_standard: articleSummary },
+                events: candidates.map((event) => ({
+                  id: event.id,
+                  standard_summary: event.summaryStandard,
+                })),
+              }),
+            },
+          ],
+        });
+        onCompletion(completion);
+        return completion;
+      },
+    );
     const result = completion.content.trim();
     if (result === 'null') return null;
     if (candidates.some(({ id }) => id === result)) return result;

@@ -132,6 +132,7 @@ export class ArticleProcessingService implements BeforeApplicationShutdown {
     const claimed = await this.repository.claim(
       limit,
       this.settings.ARTICLE_PROCESSING_LEASE_MS,
+      this.settings.RSS_ARTICLE_RANKING_ENABLED,
     );
     if (!claimed.length) {
       if (reportIdle && Date.now() - this.lastIdleLogAt >= 60000) {

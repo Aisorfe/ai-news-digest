@@ -1,3 +1,5 @@
+import type { LlmResponseMetadata } from './llm.types';
+
 export type LlmErrorCode =
   | 'aborted'
   | 'empty_response'
@@ -14,6 +16,7 @@ export class LlmClientError extends Error {
     readonly code: LlmErrorCode,
     message: string,
     readonly status?: number,
+    readonly completionMetadata?: LlmResponseMetadata,
   ) {
     super(message);
     this.name = 'LlmClientError';

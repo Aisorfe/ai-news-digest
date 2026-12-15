@@ -1,5 +1,6 @@
 import { EmbeddingClient } from './embedding-client';
 import type { EmbeddingRequest } from './embedding-client';
+import type { LlmResponseMetadata } from './llm.types';
 import { LlmClientError } from './llm.errors';
 
 export interface OpenAiCompatibleEmbeddingOptions {
@@ -38,7 +39,10 @@ export class OpenAiCompatibleEmbeddingClient extends EmbeddingClient {
     this.fetchImpl = options.fetchImpl ?? fetch;
   }
 
-  async embed(request: EmbeddingRequest): Promise<number[]> {
+  async embed(
+    request: EmbeddingRequest,
+    onCompletion?: (metadata: LlmResponseMetadata) => void,
+  ): Promise<number[]> {
     const input = required('input', request.input);
     const model = required('model', request.model ?? this.defaultModel);
     if (!Number.isSafeInteger(request.dimensions) || request.dimensions < 1)
@@ -79,6 +83,12 @@ export class OpenAiCompatibleEmbeddingClient extends EmbeddingClient {
           'invalid_response',
           `${this.providerName} returned an invalid embedding response`,
         );
+      }
+      if (object(envelope)) {
+        onCompletion?.({
+          model: typeof envelope.model === 'string' ? envelope.model : model,
+          usage: object(envelope.usage) ? envelope.usage : undefined,
+        });
       }
       return parseEmbedding(envelope, request.dimensions, this.providerName);
     } catch (error) {

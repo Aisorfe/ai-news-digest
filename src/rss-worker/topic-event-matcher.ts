@@ -1,5 +1,7 @@
-import { Injectable, Optional } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { DatabaseService } from '../database/database.service';
+import { trackLlmCall } from '../llm/llm-usage';
 import { LlmClient } from '../llm/llm-client';
 import { LlmClientError } from '../llm/llm.errors';
 import { RouterAiLlmClient } from '../llm/routerai-llm.client';
@@ -7,9 +9,14 @@ import { TOPIC_EVENT_MATCHER_SYSTEM_PROMPT } from '../topics/topic-event-matcher
 
 @Injectable()
 export class TopicEventMatcher {
+  private readonly logger = new Logger(TopicEventMatcher.name);
   private readonly client: LlmClient;
 
-  constructor(config: ConfigService, @Optional() client?: LlmClient) {
+  constructor(
+    config: ConfigService,
+    @Optional() client?: LlmClient,
+    @Optional() private readonly database?: DatabaseService,
+  ) {
     this.client = client ?? new RouterAiLlmClient(config);
   }
 
@@ -18,18 +25,27 @@ export class TopicEventMatcher {
     matchCriteria: Record<string, unknown>,
     signal: AbortSignal,
   ): Promise<{ isMatch: boolean; usage?: Record<string, unknown> }> {
-    const completion = await this.client.complete({
-      signal,
-      temperature: 0,
-      responseFormat: 'json_object',
-      messages: [
-        { role: 'system', content: TOPIC_EVENT_MATCHER_SYSTEM_PROMPT },
-        {
-          role: 'user',
-          content: JSON.stringify({ event: { summary }, matchCriteria }),
-        },
-      ],
-    });
+    const completion = await trackLlmCall(
+      this.logger,
+      this.database?.db,
+      'topic_event_matching',
+      async (onCompletion) => {
+        const completion = await this.client.complete({
+          signal,
+          temperature: 0,
+          responseFormat: 'json_object',
+          messages: [
+            { role: 'system', content: TOPIC_EVENT_MATCHER_SYSTEM_PROMPT },
+            {
+              role: 'user',
+              content: JSON.stringify({ event: { summary }, matchCriteria }),
+            },
+          ],
+        });
+        onCompletion(completion);
+        return completion;
+      },
+    );
 
     let result: unknown;
     try {

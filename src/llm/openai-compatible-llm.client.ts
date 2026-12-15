@@ -73,7 +73,18 @@ export class OpenAiCompatibleLlmClient extends LlmClient {
           `${this.providerName} returned an invalid response`,
         );
       }
-      return this.parseEnvelope(envelope);
+      try {
+        return this.parseEnvelope(envelope);
+      } catch (error) {
+        if (error instanceof LlmClientError && object(envelope)) {
+          throw new LlmClientError(error.code, error.message, error.status, {
+            model:
+              typeof envelope.model === 'string' ? envelope.model : undefined,
+            usage: object(envelope.usage) ? envelope.usage : undefined,
+          });
+        }
+        throw error;
+      }
     } catch (error) {
       if (error instanceof LlmClientError) throw error;
       if (request.signal?.aborted) {

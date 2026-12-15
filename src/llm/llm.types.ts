@@ -30,3 +30,5 @@ export interface OpenAiCompatibleClientOptions {
   providerName?: string;
   fetchImpl?: typeof fetch;
 }
+
+export type LlmResponseMetadata = Pick<LlmCompletion, 'model' | 'usage'>;

@@ -1,5 +1,7 @@
 import type { ApiFetch } from './api';
 
+const lastDayMs = 24 * 60 * 60 * 1000;
+
 const localDateTime = new Intl.DateTimeFormat('ru-RU', {
   year: 'numeric',
   month: '2-digit',
@@ -25,7 +27,12 @@ export async function getWorkerStatus(
   apiFetch: ApiFetch,
   signal?: AbortSignal,
 ) {
-  const response = await apiFetch('/worker/status', { signal });
+  const to = Date.now();
+  const query = new URLSearchParams({
+    from: new Date(to - lastDayMs).toISOString(),
+    to: new Date(to).toISOString(),
+  });
+  const response = await apiFetch(`/worker/status?${query}`, { signal });
   if (!response.ok) throw new Error('Не удалось загрузить состояние воркера');
   return JSON.stringify(await response.json(), localizeTimestamp, 2);
 }

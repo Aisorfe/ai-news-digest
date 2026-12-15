@@ -1,10 +1,11 @@
 import { Injectable } from '@nestjs/common';
-import { and, eq, notExists, sql } from 'drizzle-orm';
+import { and, eq, exists, notExists, sql } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service';
 import {
   eventArticles,
   events,
   queryArticles,
+  topicArticleRankings,
   topicEvents,
   topics,
   topicSearchQueries,
@@ -23,7 +24,7 @@ type CandidateVersion = Pick<
 export class TopicEventRepository {
   constructor(private readonly database: DatabaseService) {}
 
-  findPending(limit: number, after?: CandidateCursor) {
+  findPending(limit: number, after?: CandidateCursor, rankingEnabled = false) {
     const db = this.database.db;
     return db
       .selectDistinctOn([events.id, topics.id], {
@@ -49,6 +50,23 @@ export class TopicEventRepository {
         and(
           eq(events.summaryVersion, events.version),
           sql`btrim(${events.summaryStandard}) <> ''`,
+          rankingEnabled
+            ? exists(
+                db
+                  .select({ one: sql`1` })
+                  .from(topicArticleRankings)
+                  .where(
+                    and(
+                      eq(topicArticleRankings.topicId, topics.id),
+                      eq(
+                        topicArticleRankings.articleId,
+                        eventArticles.articleId,
+                      ),
+                      eq(topicArticleRankings.selected, true),
+                    ),
+                  ),
+              )
+            : undefined,
           after
             ? sql`(${events.id}, ${topics.id}) > (${after.eventId}::uuid, ${after.topicId}::uuid)`
             : undefined,

@@ -1,5 +1,11 @@
-import { BadGatewayException, GatewayTimeoutException } from '@nestjs/common';
+import {
+  BadGatewayException,
+  GatewayTimeoutException,
+  Logger,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import type { DatabaseService } from '../database/database.service';
+import { trackLlmCall } from '../llm/llm-usage';
 import { LlmClient } from '../llm/llm-client';
 import { LlmClientError } from '../llm/llm.errors';
 import { RouterAiLlmClient } from '../llm/routerai-llm.client';
@@ -8,10 +14,15 @@ import { readRouterAiConfig } from './routerai.config';
 import { TOPIC_QUERY_SYSTEM_PROMPT } from './topic-query.prompt';
 
 export class RouterAiTopicQueryGenerator extends TopicQueryGenerator {
+  private readonly logger = new Logger(RouterAiTopicQueryGenerator.name);
   private readonly settings;
   private readonly client: LlmClient;
 
-  constructor(config: ConfigService, client?: LlmClient) {
+  constructor(
+    config: ConfigService,
+    client?: LlmClient,
+    private readonly database?: DatabaseService,
+  ) {
     super();
     this.settings = readRouterAiConfig(
       {
@@ -26,15 +37,24 @@ export class RouterAiTopicQueryGenerator extends TopicQueryGenerator {
 
   async generate(text: string): Promise<unknown> {
     try {
-      return await this.client.completeJson({
-        model: this.settings.model,
-        temperature: 0.2,
-        maxTokens: 4096,
-        messages: [
-          { role: 'system', content: TOPIC_QUERY_SYSTEM_PROMPT },
-          { role: 'user', content: JSON.stringify({ topic: text }) },
-        ],
-      });
+      return await trackLlmCall(
+        this.logger,
+        this.database?.db,
+        'topic_generation',
+        (onCompletion) =>
+          this.client.completeJson(
+            {
+              model: this.settings.model,
+              temperature: 0.2,
+              maxTokens: 4096,
+              messages: [
+                { role: 'system', content: TOPIC_QUERY_SYSTEM_PROMPT },
+                { role: 'user', content: JSON.stringify({ topic: text }) },
+              ],
+            },
+            onCompletion,
+          ),
+      );
     } catch (error) {
       if (error instanceof LlmClientError && error.code === 'timeout') {
         throw new GatewayTimeoutException('RouterAI request timed out');

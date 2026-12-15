@@ -13,7 +13,11 @@ import { ARTICLE_EMBEDDING_DIMENSIONS } from './article-summary.embedder';
 export class ArticleProcessingRepository {
   constructor(private readonly database: DatabaseService) {}
 
-  async claim(limit: number, leaseMs: number): Promise<ClaimedArticle[]> {
+  async claim(
+    limit: number,
+    leaseMs: number,
+    rankingEnabled = false,
+  ): Promise<ClaimedArticle[]> {
     const result = await this.database.db.execute<{
       id: string;
       canonicalUrl: string;
@@ -25,11 +29,21 @@ export class ArticleProcessingRepository {
       WITH candidates AS (
         SELECT id
         FROM articles
-        WHERE processing_status = 'pending'
-           OR (
-             processing_status = 'processing'
-             AND updated_at <= now() - (${leaseMs} * interval '1 millisecond')
-           )
+        WHERE (
+          processing_status = 'pending'
+          OR (
+            processing_status = 'processing'
+            AND updated_at <= now() - (${leaseMs} * interval '1 millisecond')
+          )
+        )
+        ${
+          rankingEnabled
+            ? sql`AND EXISTS (
+          SELECT 1 FROM topic_article_rankings AS ranking
+          WHERE ranking.article_id = articles.id AND ranking.selected
+        )`
+            : sql.empty()
+        }
         ORDER BY first_seen_at, id
         FOR UPDATE SKIP LOCKED
         LIMIT ${limit}

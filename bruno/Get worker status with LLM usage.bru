@@ -1,0 +1,39 @@
+meta {
+  name: Get worker status with LLM usage
+  type: http
+  seq: 22
+}
+
+get {
+  url: {{baseUrl}}/worker/status?from={{from}}&to={{to}}
+  body: none
+  auth: bearer
+}
+
+params:query {
+  from: {{from}}
+  to: {{to}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+vars:pre-request {
+  from: 2026-01-01T00:00:00Z
+  to: 2026-01-02T00:00:00Z
+}
+
+tests {
+  test("Returns the requested period and token counters", function () {
+    expect(res.status).to.equal(200);
+    const usage = res.body.llmUsage;
+    expect(usage.from).to.equal(new Date(bru.getVar("from")).toISOString());
+    expect(usage.to).to.equal(new Date(bru.getVar("to")).toISOString());
+    expect(usage.total.calls).to.be.a("number");
+    expect(usage.byStage).to.have.keys(
+      "ranking", "summarization", "topic_generation",
+      "article_event_matching", "topic_event_matching", "embedding"
+    );
+  });
+}

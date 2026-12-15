@@ -17,6 +17,7 @@ import { RssWorkerService } from './rss-worker.service';
 import { TopicEventRepository } from './topic-event.repository';
 import { TopicEventMatcher } from './topic-event-matcher';
 import { TopicEventMatchingService } from './topic-event-matching.service';
+import { RankingService } from './ranking.service';
 import { validateRssWorkerEnvironment } from './rss-worker.config';
 
 @Module({
@@ -35,6 +36,7 @@ import { validateRssWorkerEnvironment } from './rss-worker.config';
     GoogleNewsLinkCacheRepository,
     RssWorkerRepository,
     RssWorkerService,
+    RankingService,
     ArticleProcessingRepository,
     ArticleEventSummarizer,
     ArticleEventMatcher,

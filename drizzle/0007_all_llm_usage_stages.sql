@@ -1,0 +1,2 @@
+ALTER TABLE "llm_usage" DROP CONSTRAINT "llm_usage_stage_check";--> statement-breakpoint
+ALTER TABLE "llm_usage" ADD CONSTRAINT "llm_usage_stage_check" CHECK ("llm_usage"."stage" IN ('ranking', 'summarization', 'topic_generation', 'article_event_matching', 'topic_event_matching', 'embedding'));

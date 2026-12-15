@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import {
+  bigint,
   boolean,
   check,
   customType,
@@ -57,6 +58,9 @@ export const topics = pgTable(
       .$type<Record<string, unknown>>()
       .notNull(),
     criteriaVersion: integer('criteria_version').notNull().default(1),
+    nextArticleRankingAt: timestamptz('next_article_ranking_at')
+      .notNull()
+      .defaultNow(),
     embedding: vector('embedding'),
     createdAt: timestamptz('created_at').notNull().defaultNow(),
     updatedAt: timestamptz('updated_at').notNull().defaultNow(),
@@ -198,6 +202,25 @@ export const articles = pgTable(
       'articles_processing_status_check',
       sql`${t.processingStatus} IN ('pending', 'processing', 'processed', 'failed', 'skipped')`,
     ),
+  ],
+);
+
+export const topicArticleRankings = pgTable(
+  'topic_article_rankings',
+  {
+    topicId: uuid('topic_id')
+      .notNull()
+      .references(() => topics.id, { onDelete: 'cascade' }),
+    articleId: uuid('article_id')
+      .notNull()
+      .references(() => articles.id, { onDelete: 'cascade' }),
+    selected: boolean('selected').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.topicId, t.articleId] }),
+    index('topic_article_rankings_selected_article_idx')
+      .on(t.articleId)
+      .where(sql`${t.selected}`),
   ],
 );
 
@@ -420,5 +443,36 @@ export const notificationDeliveries = pgTable(
     index('notification_deliveries_pending_idx')
       .on(t.nextAttemptAt)
       .where(sql`${t.status} = 'pending'`),
+  ],
+);
+
+export const llmUsageStages = [
+  'ranking',
+  'summarization',
+  'topic_generation',
+  'article_event_matching',
+  'topic_event_matching',
+  'embedding',
+] as const;
+
+export const llmUsage = pgTable(
+  'llm_usage',
+  {
+    id: bigint('id', { mode: 'bigint' })
+      .primaryKey()
+      .generatedAlwaysAsIdentity(),
+    requestedAt: timestamptz('requested_at').notNull(),
+    stage: text('stage').$type<(typeof llmUsageStages)[number]>().notNull(),
+    model: text('model'),
+    promptTokens: bigint('prompt_tokens', { mode: 'number' }),
+    completionTokens: bigint('completion_tokens', { mode: 'number' }),
+    totalTokens: bigint('total_tokens', { mode: 'number' }),
+  },
+  (t) => [
+    index('llm_usage_requested_at_idx').on(t.requestedAt),
+    check(
+      'llm_usage_stage_check',
+      sql`${t.stage} IN ('ranking', 'summarization', 'topic_generation', 'article_event_matching', 'topic_event_matching', 'embedding')`,
+    ),
   ],
 );

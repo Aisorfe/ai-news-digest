@@ -70,6 +70,7 @@ test(
         'user_topics',
         'search_queries',
         'topic_search_queries',
+        'articles',
       ]) {
         const statement = migration.match(
           new RegExp(`CREATE TABLE "${table}" \\([\\s\\S]*?\\n\\);`),
@@ -87,6 +88,12 @@ test(
           path.join(__dirname, '../drizzle/0002_purple_thena.sql'),
           'utf8',
         ),
+      );
+      await pool.query(
+        readFileSync(
+          path.join(__dirname, '../drizzle/0005_topic_article_rankings.sql'),
+          'utf8',
+        ).replaceAll('"public".', `"${schema}".`),
       );
       const repository = new TopicsRepository({ db: drizzle(pool) });
       const users = new UsersService(

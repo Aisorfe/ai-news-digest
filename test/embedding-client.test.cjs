@@ -17,18 +17,31 @@ const client = (fetchImpl, extra = {}) =>
 
 test('embedding client sends OpenAI-compatible dimensions and returns floats', async () => {
   let call;
+  let metadata;
   const expected = Array.from({ length: 1024 }, (_, index) => index / 1024);
   const embedding = await client(async (url, options) => {
     call = { url, options };
     return new Response(
-      JSON.stringify({ data: [{ index: 0, embedding: expected }] }),
+      JSON.stringify({
+        data: [{ index: 0, embedding: expected }],
+        usage: { prompt_tokens: 4, total_tokens: 4 },
+      }),
     );
-  }).embed({
-    input: 'Article summary',
-    model: 'qwen/qwen3-embedding-8b',
-    dimensions: 1024,
-  });
+  }).embed(
+    {
+      input: 'Article summary',
+      model: 'qwen/qwen3-embedding-8b',
+      dimensions: 1024,
+    },
+    (result) => {
+      metadata = result;
+    },
+  );
   assert.deepEqual(embedding, expected);
+  assert.deepEqual(metadata, {
+    model: 'qwen/qwen3-embedding-8b',
+    usage: { prompt_tokens: 4, total_tokens: 4 },
+  });
   assert.equal(call.url, 'https://router.example/v1/embeddings');
   assert.equal(call.options.redirect, 'error');
   assert.equal(

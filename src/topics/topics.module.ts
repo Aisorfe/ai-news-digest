@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { AuthModule } from '../auth/auth.module';
+import { DatabaseService } from '../database/database.service';
 import { DatabaseModule } from '../database/database.module';
 import {
   TopicQueryGenerator,
@@ -21,8 +22,8 @@ import { RouterAiTopicQueryGenerator } from './routerai-topic-query.generator';
     TopicsService,
     {
       provide: TopicQueryGenerator,
-      inject: [ConfigService],
-      useFactory: (config: ConfigService) => {
+      inject: [ConfigService, DatabaseService],
+      useFactory: (config: ConfigService, database: DatabaseService) => {
         const settings = validateTopicsConfig({
           TOPIC_GENERATOR_MODE: config.get('TOPIC_GENERATOR_MODE'),
           NODE_ENV: config.get('NODE_ENV'),
@@ -31,7 +32,7 @@ import { RouterAiTopicQueryGenerator } from './routerai-topic-query.generator';
           ROUTERAI_TIMEOUT_MS: config.get('ROUTERAI_TIMEOUT_MS'),
         });
         if (settings.TOPIC_GENERATOR_MODE === 'routerai') {
-          return new RouterAiTopicQueryGenerator(config);
+          return new RouterAiTopicQueryGenerator(config, undefined, database);
         }
         return settings.TOPIC_GENERATOR_MODE === 'mock'
           ? new MockTopicQueryGenerator()
