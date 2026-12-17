@@ -29,6 +29,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   appendFeedPage,
   createTopic,
+  deleteTopic,
   FEED_PAGE_SIZE,
   getFeedPage,
   getFeedSidebar,
@@ -389,6 +390,15 @@ export function MobileFeed({
     );
     setEditingTopic(undefined);
     resetPage();
+    refresh();
+  }
+
+  async function removeTopic(id: string) {
+    await deleteTopic(apiFetch, id);
+    setTopics((current) => current.filter((topic) => topic.id !== id));
+    setEditingTopic(undefined);
+    if (topicId === id) selectTopic();
+    else resetPage();
     refresh();
   }
 
@@ -773,6 +783,7 @@ export function MobileFeed({
           reduceMotion={reduceMotion}
           onClose={() => setEditingTopic(undefined)}
           onSave={(score) => saveTopicScore(editingTopic.id, score)}
+          onDelete={() => removeTopic(editingTopic.id)}
         />
       ) : null}
       {workerOpen && (

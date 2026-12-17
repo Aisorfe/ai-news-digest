@@ -39,7 +39,7 @@ export function EventCard({
             const score = event.topicScores?.[topic];
             return (
               <Text style={styles.tag} key={topic}>
-                {typeof score === 'number' ? `${topic} (${score}/10)` : topic}
+                {typeof score === 'number' ? `${topic} ${score}` : topic}
               </Text>
             );
           })}

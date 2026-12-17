@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   KeyboardAvoidingView,
   Modal,
   Pressable,
@@ -39,7 +40,12 @@ type TopicEditorProps = {
   onClose: () => void;
 } & (
   | { mode: 'create'; onSave: (text: string, score: number) => Promise<void> }
-  | { mode: 'edit'; topic: FeedTopic; onSave: (score: number) => Promise<void> }
+  | {
+      mode: 'edit';
+      topic: FeedTopic;
+      onSave: (score: number) => Promise<void>;
+      onDelete: () => Promise<void>;
+    }
 );
 
 export function TopicEditor(props: TopicEditorProps) {
@@ -51,15 +57,31 @@ export function TopicEditor(props: TopicEditorProps) {
   const currentOption =
     options.filter(({ score }) => score <= currentScore).pop() ?? options[0];
   const [selected, setSelected] = useState<number>();
-  const [saving, setSaving] = useState(false);
+  const [pending, setPending] = useState<'save' | 'delete'>();
+  const busy = pending !== undefined;
   const [error, setError] = useState<string>();
 
   function close() {
-    if (!saving) onClose();
+    if (!busy) onClose();
   }
 
-  async function save() {
-    if (saving) return;
+  async function submit(
+    action: 'save' | 'delete',
+    request: () => Promise<void>,
+  ) {
+    if (busy) return;
+    setError(undefined);
+    setPending(action);
+    try {
+      await request();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Повторите попытку.');
+      setPending(undefined);
+    }
+  }
+
+  function save() {
+    if (busy) return;
     if (creating && !text.trim()) {
       setError('Опишите тему.');
       return;
@@ -68,19 +90,28 @@ export function TopicEditor(props: TopicEditorProps) {
       onClose();
       return;
     }
-    setError(undefined);
-    setSaving(true);
-    try {
-      const score = selected ?? currentOption.score;
-      if (props.mode === 'create') {
-        await props.onSave(text.trim(), score);
-      } else {
-        await props.onSave(score);
-      }
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Повторите попытку.');
-      setSaving(false);
-    }
+    const score = selected ?? currentOption.score;
+    void submit('save', () =>
+      props.mode === 'create'
+        ? props.onSave(text.trim(), score)
+        : props.onSave(score),
+    );
+  }
+
+  function confirmDelete() {
+    if (props.mode !== 'edit' || busy) return;
+    Alert.alert(
+      'Удалить тему?',
+      `Тема «${props.topic.text}» исчезнет из вашего списка и ленты.`,
+      [
+        { text: 'Отмена', style: 'cancel' },
+        {
+          text: 'Удалить',
+          style: 'destructive',
+          onPress: () => void submit('delete', props.onDelete),
+        },
+      ],
+    );
   }
 
   return (
@@ -97,7 +128,7 @@ export function TopicEditor(props: TopicEditorProps) {
         <Pressable
           style={StyleSheet.absoluteFill}
           accessible={false}
-          disabled={saving}
+          disabled={busy}
           onPress={close}
         />
         <View accessibilityViewIsModal style={styles.dialog}>
@@ -113,7 +144,7 @@ export function TopicEditor(props: TopicEditorProps) {
               <IconButton
                 icon="close"
                 label="Закрыть"
-                disabled={saving}
+                disabled={busy}
                 onPress={close}
               />
             </View>
@@ -122,7 +153,7 @@ export function TopicEditor(props: TopicEditorProps) {
                 <Text style={styles.topic}>Что отслеживать?</Text>
                 <TextInput
                   accessibilityLabel="Что отслеживать?"
-                  editable={!saving}
+                  editable={!busy}
                   keyboardAppearance="dark"
                   multiline
                   value={text}
@@ -142,8 +173,8 @@ export function TopicEditor(props: TopicEditorProps) {
                   <Pressable
                     key={score}
                     accessibilityRole="radio"
-                    accessibilityState={{ checked, disabled: saving }}
-                    disabled={saving}
+                    accessibilityState={{ checked, disabled: busy }}
+                    disabled={busy}
                     onPress={() => {
                       setSelected(score);
                       setError(undefined);
@@ -168,20 +199,46 @@ export function TopicEditor(props: TopicEditorProps) {
                 {error}
               </Text>
             )}
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={buttonTitle}
-              accessibilityState={{ busy: saving, disabled: saving }}
-              disabled={saving}
-              onPress={() => void save()}
-              style={styles.save}
-            >
-              {saving ? (
-                <ActivityIndicator color="#22c55e" />
-              ) : (
-                <Text style={styles.saveLabel}>{buttonTitle}</Text>
+            <View style={styles.actions}>
+              {!creating && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Удалить тему"
+                  accessibilityState={{
+                    busy: pending === 'delete',
+                    disabled: busy,
+                  }}
+                  disabled={busy}
+                  onPress={confirmDelete}
+                  style={[styles.action, styles.delete]}
+                >
+                  {pending === 'delete' ? (
+                    <ActivityIndicator color="#ff9a9a" />
+                  ) : (
+                    <Text style={[styles.saveLabel, styles.deleteLabel]}>
+                      Удалить тему
+                    </Text>
+                  )}
+                </Pressable>
               )}
-            </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={buttonTitle}
+                accessibilityState={{
+                  busy: pending === 'save',
+                  disabled: busy,
+                }}
+                disabled={busy}
+                onPress={save}
+                style={styles.action}
+              >
+                {pending === 'save' ? (
+                  <ActivityIndicator color="#22c55e" />
+                ) : (
+                  <Text style={styles.saveLabel}>{buttonTitle}</Text>
+                )}
+              </Pressable>
+            </View>
           </ScrollView>
         </View>
       </KeyboardAvoidingView>
@@ -272,8 +329,8 @@ const styles = StyleSheet.create({
     fontFamily: fonts.regular,
     fontSize: fontSizes.label,
   },
-  save: {
-    alignSelf: 'flex-end',
+  actions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8 },
+  action: {
     minHeight: 44,
     minWidth: 110,
     paddingHorizontal: 12,
@@ -289,4 +346,10 @@ const styles = StyleSheet.create({
     fontFamily: fonts.semibold,
     fontSize: fontSizes.label,
   },
+  delete: {
+    marginRight: 'auto',
+    backgroundColor: 'transparent',
+    borderWidth: 0,
+  },
+  deleteLabel: { color: '#ff9a9a' },
 });
