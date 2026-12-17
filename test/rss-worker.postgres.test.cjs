@@ -35,6 +35,7 @@ const {
 const {
   TopicEventRepository,
 } = require('../dist/rss-worker/topic-event-matching/topic-event.repository');
+const { TopicsRepository } = require('../dist/topics/topics.repository');
 const {
   RankingService,
   validateRanking,
@@ -62,25 +63,31 @@ Logger.overrideLogger(false);
 const denied = (error) =>
   ['EPERM', 'EACCES'].includes(error.code) || error.errors?.some(denied);
 
-test('article ranking maps numbers to IDs and rejects invalid selections', () => {
-  const ids = ['a', 'b', 'c'];
+test('article ranking validates one integer score per ID in input order', () => {
+  const ids = ['a1', 'a2'];
   assert.deepEqual(
-    [...validateRanking({ rankedArticleNumbers: [] }, ids, 2)],
+    validateRanking(
+      [
+        { id: 'a1', score: 6 },
+        { id: 'a2', score: 5 },
+      ],
+      ids,
+    ),
+    [6, 5],
+  );
+  for (const result of [
     [],
-  );
-  assert.deepEqual(
-    [...validateRanking({ rankedArticleNumbers: [2, 1] }, ids, 2)],
-    ['b', 'a'],
-  );
-  for (const rankedArticleNumbers of [
-    [1, 1],
-    [0],
-    [4],
-    [1.5],
-    ['1'],
-    [1, 2, 3],
+    [{ id: 'a1', score: 6 }],
+    [
+      { id: 'a2', score: 5 },
+      { id: 'a1', score: 6 },
+    ],
+    ...[0, 11, 6.5, '6'].map((score) => [
+      { id: 'a1', score },
+      { id: 'a2', score: 5 },
+    ]),
   ]) {
-    assert.throws(() => validateRanking({ rankedArticleNumbers }, ids, 2));
+    assert.throws(() => validateRanking(result, ids));
   }
 });
 
@@ -208,6 +215,8 @@ test(
         '0006_llm_usage.sql',
         '0007_all_llm_usage_stages.sql',
         '0008_last_article_ranking_at.sql',
+        '0010_article_ranking_scores.sql',
+        '0011_topic_min_article_score.sql',
       ]) {
         await pool.query(
           readFileSync(
@@ -348,7 +357,10 @@ test(
               AuthGuard,
               {
                 provide: EventsRepository,
-                useValue: new EventsRepository({ db: drizzle(pool) }),
+                useValue: new EventsRepository(
+                  { db: drizzle(pool) },
+                  new ConfigService(),
+                ),
               },
               {
                 provide: Authenticator,
@@ -808,6 +820,11 @@ test(
             [otherQuery, selected],
           );
 
+          await pool.query(
+            'INSERT INTO topic_article_rankings (topic_id, article_id, selected) VALUES ($1,$2,true), ($1,$3,false)',
+            [first, rejected, selected],
+          );
+
           const database = { db: drizzle(pool) };
           const processing = new ArticleProcessingRepository(database);
           const matching = new TopicEventRepository(database);
@@ -819,27 +836,28 @@ test(
           let rejectSecondResponse = true;
           const from = new Date();
           ranking.client = {
-            completeJson: async ({ messages }, onCompletion) => {
-              const [topicLine, limitLine, separator, ...headlines] =
-                messages[1].content.split('\n');
-              assert.equal(separator, '');
-              const topic = topicLine.replace(/^Topic: /, '');
-              requests.push({ topic, limitLine, headlines });
-              onCompletion({
+            complete: async ({ messages }) => {
+              const [, topic, input] = messages[0].content.match(
+                /\nTopic: ([^\n]+)\nHeadlines: (.+)$/,
+              );
+              const headlines = JSON.parse(input);
+              requests.push({ topic, headlines });
+              const scores = headlines.map(({ id, title }) => ({
+                id,
+                score: title === 'Selected' ? 6 : 5,
+              }));
+              return {
                 model: 'test-model',
                 usage: {
                   prompt_tokens: 10,
                   completion_tokens: 2,
                   total_tokens: 12,
                 },
-              });
-              const number =
-                headlines.findIndex((line) => /\. Selected$/.test(line)) + 1;
-              return {
-                rankedArticleNumbers:
+                content: JSON.stringify(
                   topic === 'second' && rejectSecondResponse
-                    ? [number, number]
-                    : [number],
+                    ? scores.slice(0, 1)
+                    : scores,
+                ),
               };
             },
           };
@@ -857,14 +875,13 @@ test(
             'second',
           ]);
           for (const request of requests) {
-            assert.equal(request.limitLine, 'Limit: 2');
             const titles =
               selected < rejected
                 ? ['Selected', 'Rejected']
                 : ['Rejected', 'Selected'];
             assert.deepEqual(
               request.headlines,
-              titles.map((title, index) => `${index + 1}. ${title}`),
+              titles.map((title, index) => ({ id: `a${index + 1}`, title })),
             );
           }
 
@@ -903,6 +920,22 @@ test(
             database,
             new ConfigService({ RSS_ARTICLE_RANKING_ENABLED: 'true' }),
           );
+          const topicsRepository = new TopicsRepository(database);
+          const feed = new EventsRepository(
+            database,
+            new ConfigService({ RSS_ARTICLE_RANKING_ENABLED: 'true' }),
+          );
+          const [candidate] = await matching.findPending(10, undefined, true);
+          assert.equal(await matching.save(candidate, true), true);
+          assert.equal((await feed.listFeed(firstUser)).length, 1);
+          await topicsRepository.updateScore(firstUser, first, 7);
+          assert.equal((await feed.listFeed(firstUser)).length, 0);
+          await topicsRepository.updateScore(firstUser, first, 6);
+          assert.equal((await feed.listFeed(firstUser)).length, 1);
+          await pool.query('DELETE FROM topic_events WHERE topic_id = $1', [
+            first,
+          ]);
+
           const firstRanking = (await status.status(firstUser)).ranking;
           assert.equal(firstRanking.enabled, true);
           assert.deepEqual(
@@ -918,6 +951,7 @@ test(
           assert.ok(secondTopic.nextRankingAt instanceof Date);
 
           rejectSecondResponse = false;
+          await topicsRepository.updateScore(secondUser, second, 7);
           await pool.query('UPDATE topics SET next_article_ranking_at = now()');
           assert.equal(await ranking.rankNextTopic(), true);
           assert.equal(await ranking.rankNextTopic(), true);
@@ -926,6 +960,13 @@ test(
             ['second'],
           );
           assert.deepEqual(await processing.claim(10, 300000, true), []);
+          assert.deepEqual(
+            (await matching.findPending(10, undefined, true)).map(
+              ({ topicId }) => topicId,
+            ),
+            [first],
+          );
+          await topicsRepository.updateScore(secondUser, second, 6);
           assert.equal(
             (await matching.findPending(10, undefined, true)).length,
             2,

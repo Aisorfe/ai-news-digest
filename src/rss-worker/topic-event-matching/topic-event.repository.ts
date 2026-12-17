@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { and, eq, exists, notExists, sql } from 'drizzle-orm';
+import { and, eq, exists, isNotNull, notExists, sql } from 'drizzle-orm';
 import { DatabaseService } from '../../database/database.service';
 import {
   eventArticles,
@@ -63,6 +63,7 @@ export class TopicEventRepository {
                         eventArticles.articleId,
                       ),
                       eq(topicArticleRankings.selected, true),
+                      isNotNull(topicArticleRankings.score),
                     ),
                   ),
               )

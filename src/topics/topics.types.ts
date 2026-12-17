@@ -15,5 +15,6 @@ export interface TopicPlan {
 export interface TopicResponse {
   id: string;
   text: string;
+  minArticleScore: number;
   createdAt: string;
 }

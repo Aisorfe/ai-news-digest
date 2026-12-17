@@ -71,6 +71,20 @@
       "when": 1797368220263,
       "tag": "0009_user_event_reads",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797538474968,
+      "tag": "0010_article_ranking_scores",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797538984247,
+      "tag": "0011_topic_min_article_score",
+      "breakpoints": true
     }
   ]
 }

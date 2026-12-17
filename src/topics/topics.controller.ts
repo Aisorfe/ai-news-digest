@@ -6,6 +6,7 @@ import {
   HttpCode,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
   Res,
   UseGuards,
@@ -16,6 +17,7 @@ import {
   CreateTopicDto,
   CreateTopicPipe,
   CreateTopicsPipe,
+  UpdateTopicScorePipe,
 } from './create-topic.dto';
 import { TopicsService } from './topics.service';
 
@@ -27,6 +29,15 @@ export class TopicsController {
   @Get()
   list(@CurrentUser() user: AuthenticatedUser) {
     return this.topics.list(user);
+  }
+
+  @Patch(':topicId')
+  updateScore(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('topicId', ParseUUIDPipe) topicId: string,
+    @Body(UpdateTopicScorePipe) minArticleScore: number,
+  ) {
+    return this.topics.updateScore(user, topicId, minArticleScore);
   }
 
   @Delete(':topicId')

@@ -1,0 +1,2 @@
+ALTER TABLE "topic_article_rankings" ADD COLUMN "score" smallint;--> statement-breakpoint
+ALTER TABLE "topic_article_rankings" ADD CONSTRAINT "topic_article_rankings_score_check" CHECK ("topic_article_rankings"."score" BETWEEN 1 AND 10);

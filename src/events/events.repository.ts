@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import {
   and,
   asc,
@@ -6,6 +7,7 @@ import {
   eq,
   exists,
   inArray,
+  isNotNull,
   or,
   sql,
   type SQL,
@@ -17,11 +19,13 @@ import {
   eventArticles,
   events,
   topicEvents,
+  topicArticleRankings,
   topics,
   users,
   userEventReads,
   userTopics,
 } from '../database/schema';
+import { rssWorkerSettings } from '../rss-worker/rss-worker.config';
 
 type EventArticle = Pick<
   typeof articles.$inferSelect,
@@ -50,7 +54,14 @@ type FeedOptions =
 
 @Injectable()
 export class EventsRepository {
-  constructor(private readonly database: DatabaseService) {}
+  private readonly rankingEnabled: boolean;
+
+  constructor(
+    private readonly database: DatabaseService,
+    config: ConfigService,
+  ) {
+    this.rankingEnabled = rssWorkerSettings(config).RSS_ARTICLE_RANKING_ENABLED;
+  }
 
   async list(): Promise<EventWithArticles[]> {
     const entries = await this.findWithArticles();
@@ -261,6 +272,25 @@ export class EventsRepository {
           eq(topicEvents.eventId, events.id),
           eq(topicEvents.eventVersion, events.version),
           eq(topicEvents.isMatch, true),
+          this.rankingEnabled
+            ? exists(
+                db
+                  .select({ one: sql`1` })
+                  .from(eventArticles)
+                  .innerJoin(
+                    topicArticleRankings,
+                    eq(topicArticleRankings.articleId, eventArticles.articleId),
+                  )
+                  .where(
+                    and(
+                      eq(eventArticles.eventId, events.id),
+                      eq(topicArticleRankings.topicId, topics.id),
+                      eq(topicArticleRankings.selected, true),
+                      isNotNull(topicArticleRankings.score),
+                    ),
+                  ),
+              )
+            : undefined,
           or(
             eq(userTopics.criticalOnly, false),
             eq(topicEvents.isCritical, true),

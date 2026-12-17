@@ -53,9 +53,23 @@ export class TopicsService {
     );
   }
 
+  async updateScore(
+    identity: AuthenticatedUser,
+    topicId: string,
+    minArticleScore: number,
+  ): Promise<TopicResponse> {
+    const topic = await this.repository.updateScore(
+      validateIdentity(identity),
+      topicId,
+      minArticleScore,
+    );
+    if (!topic) throw new NotFoundException('Topic not found');
+    return this.topicResponse(topic);
+  }
+
   async create(identity: AuthenticatedUser, body: unknown) {
     const current = validateIdentity(identity);
-    const { text } = parseCreateTopic(body);
+    const { text, minArticleScore } = parseCreateTopic(body);
     const user = await this.repository.findUser(current);
     if (!user) throw new NotFoundException('Local user profile not found');
     const existing = await this.repository.findExisting(user.id, text);
@@ -81,6 +95,7 @@ export class TopicsService {
       plan,
       this.source,
       this.sourceParams,
+      minArticleScore,
     );
     return this.response(result.topic, result.created);
   }
@@ -109,7 +124,7 @@ export class TopicsService {
   }
 
   private response(
-    topic: { id: string; text: string; createdAt: Date },
+    topic: Omit<TopicResponse, 'createdAt'> & { createdAt: Date },
     created: boolean,
   ): { created: boolean; topic: TopicResponse } {
     return {
@@ -118,11 +133,9 @@ export class TopicsService {
     };
   }
 
-  private topicResponse(topic: {
-    id: string;
-    text: string;
-    createdAt: Date;
-  }): TopicResponse {
+  private topicResponse(
+    topic: Omit<TopicResponse, 'createdAt'> & { createdAt: Date },
+  ): TopicResponse {
     return { ...topic, createdAt: topic.createdAt.toISOString() };
   }
 }

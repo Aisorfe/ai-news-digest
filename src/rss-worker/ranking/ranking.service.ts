@@ -1,6 +1,15 @@
 import { BeforeApplicationShutdown, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { and, eq, exists, gte, lte, notExists, sql } from 'drizzle-orm';
+import {
+  and,
+  eq,
+  exists,
+  gte,
+  isNotNull,
+  lte,
+  notExists,
+  sql,
+} from 'drizzle-orm';
 import { setTimeout as delay } from 'node:timers/promises';
 import { DatabaseService } from '../../database/database.service';
 import {
@@ -14,7 +23,7 @@ import {
 import { RouterAiLlmClient } from '../../llm/routerai-llm.client';
 import { trackLlmCall } from '../../llm/llm-usage';
 import { TOPIC_RANKING_WAIT_FOR_RSS_MS } from '../../topics/ranking-schedule';
-import { ARTICLE_RANKING_SYSTEM_PROMPT } from './ranking.prompt';
+import { ARTICLE_RANKING_PROMPT } from './ranking.prompt';
 import { rssWorkerSettings } from '../rss-worker.config';
 
 @Injectable()
@@ -58,6 +67,7 @@ export class RankingService implements BeforeApplicationShutdown {
           .select({
             id: topics.id,
             text: topics.topicText,
+            minArticleScore: topics.minArticleScore,
           })
           .from(topics)
           .where(
@@ -104,6 +114,7 @@ export class RankingService implements BeforeApplicationShutdown {
                     and(
                       eq(topicArticleRankings.topicId, topic.id),
                       eq(topicArticleRankings.articleId, articles.id),
+                      isNotNull(topicArticleRankings.score),
                     ),
                   ),
               ),
@@ -112,65 +123,60 @@ export class RankingService implements BeforeApplicationShutdown {
           .orderBy(articles.id);
 
         const newCount = candidates.length;
-        let selected = new Set<string>();
+        let scores: number[] = [];
         let outcome = 'success';
         if (newCount) {
-          const limit = Math.min(
-            newCount,
-            Math.max(
-              this.settings.RSS_ARTICLE_RANKING_MIN_LIMIT,
-              Math.ceil(newCount * 0.2),
-            ),
+          const headlines = candidates.map(({ title }, index) => ({
+            id: `a${index + 1}`,
+            title,
+          }));
+          const prompt = ARTICLE_RANKING_PROMPT.replace(
+            /\{\{(topic|headlines_json)\}\}/g,
+            (_, field) =>
+              field === 'topic' ? topic.text : JSON.stringify(headlines),
           );
           try {
-            const result = await trackLlmCall(
+            scores = await trackLlmCall(
               this.logger,
               tx,
               'ranking',
-              (onCompletion) =>
-                this.client.completeJson(
-                  {
-                    reasoningEffort: 'none',
-                    signal: this.abort.signal,
-                    messages: [
-                      {
-                        role: 'system',
-                        content: ARTICLE_RANKING_SYSTEM_PROMPT,
-                      },
-                      {
-                        role: 'user',
-                        content: [
-                          `Topic: ${topic.text.replace(/\s+/g, ' ').trim()}`,
-                          `Limit: ${limit}`,
-                          '',
-                          ...candidates.map(
-                            ({ title }, index) =>
-                              `${index + 1}. ${title.replace(/\s+/g, ' ').trim()}`,
-                          ),
-                        ].join('\n'),
-                      },
-                    ],
-                  },
-                  onCompletion,
-                ),
-            );
-            selected = validateRanking(
-              result,
-              candidates.map(({ id }) => id),
-              limit,
+              async (onCompletion) => {
+                const completion = await this.client.complete({
+                  signal: this.abort.signal,
+                  messages: [{ role: 'user', content: prompt }],
+                });
+                onCompletion(completion);
+                return validateRanking(
+                  JSON.parse(completion.content),
+                  headlines.map(({ id }) => id),
+                );
+              },
             );
           } catch {
             if (this.abort.signal.aborted) return false;
             outcome = 'failed';
           }
           if (outcome === 'success') {
-            await tx.insert(topicArticleRankings).values(
-              candidates.map(({ id }) => ({
-                topicId: topic.id,
-                articleId: id,
-                selected: selected.has(id),
-              })),
-            );
+            await tx
+              .insert(topicArticleRankings)
+              .values(
+                candidates.map(({ id }, index) => ({
+                  topicId: topic.id,
+                  articleId: id,
+                  score: scores[index],
+                  selected: scores[index] >= topic.minArticleScore,
+                })),
+              )
+              .onConflictDoUpdate({
+                target: [
+                  topicArticleRankings.topicId,
+                  topicArticleRankings.articleId,
+                ],
+                set: {
+                  score: sql`excluded.score`,
+                  selected: sql`excluded.selected`,
+                },
+              });
           }
         }
 
@@ -193,9 +199,12 @@ export class RankingService implements BeforeApplicationShutdown {
         return {
           topicId: topic.id,
           newCount,
-          selectedCount: selected.size,
+          selectedCount: scores.filter(
+            (score) => score >= topic.minArticleScore,
+          ).length,
           reusedSummaryCount: candidates.filter(
-            ({ id, hasSummary }) => hasSummary && selected.has(id),
+            ({ hasSummary }, index) =>
+              hasSummary && scores[index] >= topic.minArticleScore,
           ).length,
           outcome,
         };
@@ -216,25 +225,26 @@ export class RankingService implements BeforeApplicationShutdown {
 export function validateRanking(
   result: unknown,
   candidateIds: string[],
-  limit: number,
-): Set<string> {
-  const numbers =
-    result && typeof result === 'object' && 'rankedArticleNumbers' in result
-      ? result.rankedArticleNumbers
-      : undefined;
-  if (
-    !Array.isArray(numbers) ||
-    numbers.length > limit ||
-    numbers.some(
-      (number: unknown) =>
-        typeof number !== 'number' ||
-        !Number.isInteger(number) ||
-        number < 1 ||
-        number > candidateIds.length,
-    ) ||
-    new Set(numbers).size !== numbers.length
-  ) {
-    throw new Error('Invalid rankedArticleNumbers');
+): number[] {
+  if (!Array.isArray(result) || result.length !== candidateIds.length) {
+    throw new Error('Expected one ranking score per headline');
   }
-  return new Set(numbers.map((number: number) => candidateIds[number - 1]));
+  return candidateIds.map((id, index) => {
+    const entry: unknown = result[index];
+    if (
+      !entry ||
+      typeof entry !== 'object' ||
+      Object.keys(entry).length !== 2 ||
+      !('id' in entry) ||
+      entry.id !== id ||
+      !('score' in entry) ||
+      typeof entry.score !== 'number' ||
+      !Number.isInteger(entry.score) ||
+      entry.score < 1 ||
+      entry.score > 10
+    ) {
+      throw new Error('Invalid headline ranking score');
+    }
+    return entry.score;
+  });
 }

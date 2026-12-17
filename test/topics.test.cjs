@@ -38,11 +38,12 @@ function repositoryDouble() {
     async findExisting(userId, text) {
       return rows.get(JSON.stringify([userId, text]));
     },
-    async create(userId, text, plan, source, params) {
+    async create(userId, text, plan, source, params, minArticleScore = 6) {
       calls.push({ userId, text, plan, source, params });
       const topic = {
         id: randomUUID(),
         text,
+        minArticleScore,
         createdAt: new Date('2026-01-01T00:00:00Z'),
       };
       rows.set(JSON.stringify([userId, text]), topic);
@@ -65,6 +66,10 @@ test('topic DTO trims text and rejects empty, non-string or additional fields', 
     { text: ' \t\n' },
     { text: 7 },
     { text: MOCK_TOPIC_TEXT, userId: 'forged' },
+    ...[0, 11, 6.5, '6', null].map((minArticleScore) => ({
+      text: MOCK_TOPIC_TEXT,
+      minArticleScore,
+    })),
   ]) {
     assert.throws(
       () => parseCreateTopic(value),
@@ -161,7 +166,7 @@ test('HTTP creates trimmed topic with 201, repeats with 200, and scopes it to au
   assert.equal(created.status, 201);
   assert.deepEqual(
     Object.keys(created.body).sort(),
-    ['id', 'text', 'createdAt'].sort(),
+    ['id', 'text', 'createdAt', 'minArticleScore'].sort(),
   );
   assert.equal(created.body.text, MOCK_TOPIC_TEXT);
   const again = await request(
@@ -178,10 +183,11 @@ test('HTTP creates trimmed topic with 201, repeats with 200, and scopes it to au
     app,
     'POST',
     '/users/me/topics',
-    { text: MOCK_TOPIC_TEXT },
+    { text: MOCK_TOPIC_TEXT, minArticleScore: 9 },
     bob,
   );
   assert.equal(other.status, 201);
+  assert.equal(other.body.minArticleScore, 9);
   assert.notEqual(other.body.id, created.body.id);
   const saved = repository.calls.filter((c) => typeof c === 'object');
   assert.equal(saved[0].userId, repository.profiles.get('alice'));

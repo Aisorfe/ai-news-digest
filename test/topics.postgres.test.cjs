@@ -101,6 +101,17 @@ test(
           'utf8',
         ),
       );
+      for (const migrationName of [
+        '0010_article_ranking_scores.sql',
+        '0011_topic_min_article_score.sql',
+      ]) {
+        await pool.query(
+          readFileSync(
+            path.join(__dirname, '../drizzle', migrationName),
+            'utf8',
+          ),
+        );
+      }
       const repository = new TopicsRepository({ db: drizzle(pool) });
       const users = new UsersService(
         new UsersRepository({ db: drizzle(pool) }),
@@ -174,6 +185,49 @@ test(
           );
           assert.equal(again.status, 200);
           assert.deepEqual(again.body, first.body);
+          assert.equal(first.body.minArticleScore, 6);
+          const topicUrl = `/users/me/topics/${first.body.id}`;
+          assert.equal(
+            (
+              await request(
+                app,
+                'PATCH',
+                topicUrl,
+                { minArticleScore: 0 },
+                aliceHeaders,
+              )
+            ).status,
+            400,
+          );
+          assert.equal(
+            (
+              await request(
+                app,
+                'PATCH',
+                topicUrl,
+                { minArticleScore: 8 },
+                bobHeaders,
+              )
+            ).status,
+            404,
+          );
+          const updated = await request(
+            app,
+            'PATCH',
+            topicUrl,
+            { minArticleScore: 8 },
+            aliceHeaders,
+          );
+          assert.equal(updated.status, 200);
+          assert.equal(updated.body.minArticleScore, 8);
+          const listed = await request(
+            app,
+            'GET',
+            '/users/me/topics',
+            undefined,
+            aliceHeaders,
+          );
+          assert.equal(listed.body[0].minArticleScore, 8);
           assert.deepEqual(await counts(), {
             topics: 1,
             subscriptions: 1,

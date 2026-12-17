@@ -54,6 +54,7 @@ export const topics = pgTable(
   {
     id: uuid('id').primaryKey().defaultRandom(),
     topicText: text('topic_text').notNull(),
+    minArticleScore: smallint('min_article_score').notNull().default(6),
     matchCriteria: jsonb('match_criteria')
       .$type<Record<string, unknown>>()
       .notNull(),
@@ -67,6 +68,10 @@ export const topics = pgTable(
     updatedAt: timestamptz('updated_at').notNull().defaultNow(),
   },
   (t) => [
+    check(
+      'topics_min_article_score_check',
+      sql`${t.minArticleScore} BETWEEN 1 AND 10`,
+    ),
     check('topics_topic_text_check', sql`btrim(${t.topicText}) <> ''`),
     check(
       'topics_match_criteria_check',
@@ -215,9 +220,14 @@ export const topicArticleRankings = pgTable(
     articleId: uuid('article_id')
       .notNull()
       .references(() => articles.id, { onDelete: 'cascade' }),
+    score: smallint('score'),
     selected: boolean('selected').notNull(),
   },
   (t) => [
+    check(
+      'topic_article_rankings_score_check',
+      sql`${t.score} BETWEEN 1 AND 10`,
+    ),
     primaryKey({ columns: [t.topicId, t.articleId] }),
     index('topic_article_rankings_selected_article_idx')
       .on(t.articleId)

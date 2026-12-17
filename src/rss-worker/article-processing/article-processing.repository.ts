@@ -40,7 +40,7 @@ export class ArticleProcessingRepository {
           rankingEnabled
             ? sql`AND EXISTS (
           SELECT 1 FROM topic_article_rankings AS ranking
-          WHERE ranking.article_id = articles.id AND ranking.selected
+          WHERE ranking.article_id = articles.id AND ranking.selected AND ranking.score IS NOT NULL
         )`
             : sql.empty()
         }

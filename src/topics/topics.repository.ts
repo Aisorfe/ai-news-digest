@@ -1,5 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { and, asc, eq, exists, sql } from 'drizzle-orm';
+import { and, asc, eq, exists, gte, isNotNull, sql } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service';
 import {
   users,
@@ -7,6 +7,7 @@ import {
   userTopics,
   searchQueries,
   topicSearchQueries,
+  topicArticleRankings,
 } from '../database/schema';
 import type { AuthenticatedUser } from '../auth/authenticated-user';
 import type { TopicPlan } from './topics.types';
@@ -16,6 +17,7 @@ type Reader = Pick<DatabaseService['db'], 'select'>;
 const topicFields = {
   id: topics.id,
   text: topics.topicText,
+  minArticleScore: topics.minArticleScore,
   createdAt: topics.createdAt,
 };
 
@@ -86,12 +88,49 @@ export class TopicsRepository {
       .then(([topic]) => topic);
   }
 
+  async updateScore(
+    identity: AuthenticatedUser,
+    topicId: string,
+    minArticleScore: number,
+  ) {
+    return this.database.db.transaction(async (tx) => {
+      const subscription = tx
+        .select({ id: users.id })
+        .from(userTopics)
+        .innerJoin(users, eq(users.id, userTopics.userId))
+        .where(
+          and(
+            eq(userTopics.topicId, topics.id),
+            eq(users.authIssuer, identity.iss),
+            eq(users.authSubject, identity.sub),
+          ),
+        );
+      const [topic] = await tx
+        .update(topics)
+        .set({ minArticleScore, updatedAt: sql`now()` })
+        .where(and(eq(topics.id, topicId), exists(subscription)))
+        .returning(topicFields);
+      if (!topic) return undefined;
+      await tx
+        .update(topicArticleRankings)
+        .set({ selected: gte(topicArticleRankings.score, minArticleScore) })
+        .where(
+          and(
+            eq(topicArticleRankings.topicId, topicId),
+            isNotNull(topicArticleRankings.score),
+          ),
+        );
+      return topic;
+    });
+  }
+
   async create(
     userId: string,
     text: string,
     plan: TopicPlan,
     source: string,
     sourceParams: Record<string, unknown>,
+    minArticleScore?: number,
   ) {
     return this.database.db.transaction(
       async (tx) => {
@@ -108,6 +147,7 @@ export class TopicsRepository {
           .insert(topics)
           .values({
             topicText: text,
+            minArticleScore,
             matchCriteria: plan.matchCriteria,
             nextArticleRankingAt: sql`now() + (${TOPIC_RANKING_WAIT_FOR_RSS_MS} * interval '1 millisecond')`,
           })

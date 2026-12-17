@@ -1,0 +1,32 @@
+meta {
+  name: Update topic score
+  type: http
+  seq: 20
+}
+
+patch {
+  url: {{baseUrl}}/users/me/topics/:topicId
+  body: json
+  auth: bearer
+}
+
+params:path {
+  topicId: 00000000-0000-4000-8000-000000000000
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "minArticleScore": 7
+  }
+}
+
+tests {
+  test("Returns the new topic threshold", function() {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getBody().minArticleScore).to.equal(7);
+  });
+}
