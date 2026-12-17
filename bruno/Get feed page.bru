@@ -25,4 +25,15 @@ tests {
       expect(event).to.have.property("readAt");
     }
   });
+
+  test("Topic scores refer to displayed topics", function () {
+    for (const event of res.body.events) {
+      expect(event.topicScores).to.be.an("object");
+      for (const [topic, score] of Object.entries(event.topicScores)) {
+        expect(event.topics).to.include(topic);
+        expect(Number.isInteger(score)).to.equal(true);
+        expect(score).to.be.within(1, 10);
+      }
+    }
+  });
 }

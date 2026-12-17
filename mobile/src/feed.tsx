@@ -38,7 +38,6 @@ import {
   type FeedEvent,
   type FeedPage,
   type FeedSidebar,
-  type Topic,
 } from '../../client/src/api';
 import {
   EventCard,
@@ -52,6 +51,7 @@ import {
   useMobileFeedReadQueue,
 } from './feed-read';
 import { BrandIcon, fonts, fontSizes, Icon, IconButton } from './feed-ui';
+import { TopicEditor, type FeedTopic } from './topic-editor';
 import { WorkerStatus } from './worker-status';
 
 const eventGap = 10;
@@ -99,8 +99,8 @@ export function MobileFeed({
   const [profileMenuTop, setProfileMenuTop] = useState<number>();
   const [failedAvatarUrl, setFailedAvatarUrl] = useState<string>();
   const [workerOpen, setWorkerOpen] = useState(false);
-  const [savingTopic, setSavingTopic] = useState(false);
-  const [topics, setTopics] = useState<Topic[]>([]);
+  const [editingTopic, setEditingTopic] = useState<FeedTopic | 'new'>();
+  const [topics, setTopics] = useState<FeedTopic[]>([]);
   const [topicsOpen, setTopicsOpen] = useState(false);
   const [reduceMotion, setReduceMotion] = useState(true);
   const [topicsFailed, setTopicsFailed] = useState(false);
@@ -362,34 +362,34 @@ export function MobileFeed({
     (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt),
   );
 
-  function addTopic() {
-    if (savingTopic) return;
-    setTopicsOpen(false);
-    Alert.prompt('Новая тема', 'Что отслеживать?', [
-      { text: 'Отмена', style: 'cancel' },
+  async function addTopic(text: string, score: number) {
+    const topic = await createTopic(apiFetch, text, score);
+    setTopics((current) =>
+      current.some(({ id }) => id === topic.id) ? current : [...current, topic],
+    );
+    setEditingTopic(undefined);
+    selectTopic(topic.id);
+    refresh();
+  }
+
+  async function saveTopicScore(id: string, minArticleScore: number) {
+    const response = await apiFetch(
+      `/users/me/topics/${encodeURIComponent(id)}`,
       {
-        text: 'Добавить тему',
-        onPress: (value?: string) => {
-          if (!value?.trim()) {
-            Alert.alert('Опишите тему.');
-            return;
-          }
-          setSavingTopic(true);
-          void createTopic(apiFetch, value)
-            .then((topic) => {
-              setTopics((current) =>
-                current.some(({ id }) => id === topic.id)
-                  ? current
-                  : [...current, topic],
-              );
-              selectTopic(topic.id);
-              refresh();
-            })
-            .catch(showError)
-            .finally(() => setSavingTopic(false));
-        },
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ minArticleScore }),
       },
-    ]);
+    );
+    if (!response.ok)
+      throw new Error(`API вернул ошибку HTTP ${response.status}.`);
+    const updated: FeedTopic = await response.json();
+    setTopics((current) =>
+      current.map((item) => (item.id === updated.id ? updated : item)),
+    );
+    setEditingTopic(undefined);
+    resetPage();
+    refresh();
   }
 
   function confirmScopeRead(id?: string) {
@@ -503,6 +503,17 @@ export function MobileFeed({
               setHotOnly((value) => !value);
             }}
           />
+          {selectedTopic && (
+            <IconButton
+              icon="edit"
+              label="Редактировать тему"
+              style={styles.editTopicButton}
+              onPress={() => {
+                setTopicsOpen(false);
+                setEditingTopic(selectedTopic);
+              }}
+            />
+          )}
         </View>
         <IconButton
           icon="diagnostics"
@@ -589,8 +600,10 @@ export function MobileFeed({
                 label="Новая тема"
                 size={21}
                 color="#22c55e"
-                onPress={addTopic}
-                disabled={savingTopic}
+                onPress={() => {
+                  setTopicsOpen(false);
+                  setEditingTopic('new');
+                }}
               />
             </View>
           </View>
@@ -744,6 +757,24 @@ export function MobileFeed({
           )}
         </TopicDropdown>
       </View>
+      {editingTopic === 'new' ? (
+        <TopicEditor
+          key="new"
+          mode="create"
+          reduceMotion={reduceMotion}
+          onClose={() => setEditingTopic(undefined)}
+          onSave={addTopic}
+        />
+      ) : editingTopic ? (
+        <TopicEditor
+          key={editingTopic.id}
+          mode="edit"
+          topic={editingTopic}
+          reduceMotion={reduceMotion}
+          onClose={() => setEditingTopic(undefined)}
+          onSave={(score) => saveTopicScore(editingTopic.id, score)}
+        />
+      ) : null}
       {workerOpen && (
         <WorkerStatus
           apiFetch={apiFetch}
@@ -1038,6 +1069,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
   },
+  editTopicButton: { width: 32, paddingRight: 10 },
   title: {
     flexShrink: 1,
     color: '#f5f5f5',

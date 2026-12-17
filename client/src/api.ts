@@ -36,6 +36,7 @@ export type FeedEvent = {
   lastMaterialUpdateAt: string;
   readAt: string | null;
   topics: string[];
+  topicScores?: Record<string, number>;
   articles: Article[];
 };
 
@@ -156,12 +157,13 @@ export function appendFeedPage(previous: FeedPage, page: FeedPage): FeedPage {
 export async function createTopic(
   apiFetch: ApiFetch,
   text: string,
+  minArticleScore?: number,
 ): Promise<Topic> {
   const create = () =>
     apiFetch('/users/me/topics', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text: text.trim() }),
+      body: JSON.stringify({ text: text.trim(), minArticleScore }),
     });
   let response = await create();
   if (response.status === 404) {

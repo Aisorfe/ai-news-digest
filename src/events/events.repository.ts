@@ -47,7 +47,12 @@ export enum FeedSort {
 }
 
 export type FeedCursor = { rank: string; updated: string; id: string };
-type FeedEvent = EventWithArticles & { topics: string[]; readAt: Date | null };
+type TopicScores = Record<string, number>;
+type FeedEvent = EventWithArticles & {
+  topics: string[];
+  topicScores: TopicScores;
+  readAt: Date | null;
+};
 
 type FeedOptions =
   { sidebar: true } | { limit: number; cursor?: FeedCursor; hotOnly: boolean };
@@ -66,7 +71,14 @@ export class EventsRepository {
   async list(): Promise<EventWithArticles[]> {
     const entries = await this.findWithArticles();
     return entries
-      .map(({ topics: _topics, readAt: _readAt, ...event }) => event)
+      .map(
+        ({
+          topics: _topics,
+          topicScores: _scores,
+          readAt: _readAt,
+          ...event
+        }) => event,
+      )
       .sort((a, b) => b.articles.length - a.articles.length);
   }
 
@@ -87,9 +99,7 @@ export class EventsRepository {
     }
 
     const condition = this.visibleInFeed(user.id, topicId);
-    const matches = (filterTopicId?: string, ids = false) =>
-      this.matchingTopics(user.id, filterTopicId, ids);
-    const names = sql<string[]>`ARRAY${matches()}`;
+    const names = sql<string[]>`ARRAY${this.matchingTopics(user.id)}`;
     const count = sql`(SELECT count(*) FROM ${eventArticles} WHERE ${eventArticles.eventId} = ${events.id})`;
     const isHot = sql<boolean>`${count} >= 5`;
     if (options && 'sidebar' in options) {
@@ -98,7 +108,9 @@ export class EventsRepository {
           id: events.id,
           topics: names,
           isHot,
-          topicIds: sql<string[]>`ARRAY${matches(undefined, true)}`,
+          topicIds: sql<
+            string[]
+          >`ARRAY${this.matchingTopics(user.id, undefined, 'ids')}`,
           readAt: userEventReads.readAt,
         })
         .from(events)
@@ -163,6 +175,13 @@ export class EventsRepository {
             pageIds ? and(condition, inArray(events.id, pageIds)) : condition,
             names,
             user.id,
+            this.rankingEnabled
+              ? sql<TopicScores>`(
+                  SELECT coalesce(jsonb_object_agg(value, score ORDER BY score), '{}'::jsonb)
+                  FROM ${this.matchingTopics(user.id, undefined, 'scores')} AS matching
+                  WHERE score IS NOT NULL
+                )`
+              : undefined,
           );
     if (pageIds) {
       const entriesById = new Map(entries.map((event) => [event.id, event]));
@@ -249,11 +268,29 @@ export class EventsRepository {
     );
   }
 
-  private matchingTopics(userId: string, filterTopicId?: string, ids = false) {
+  private matchingTopics(
+    userId: string,
+    filterTopicId?: string,
+    projection: 'names' | 'ids' | 'scores' = 'names',
+  ) {
     const db = this.database.db;
-    const field = ids ? topics.id : topics.topicText;
+    const field = projection === 'ids' ? topics.id : topics.topicText;
     return db
-      .selectDistinct({ value: field })
+      .selectDistinct({
+        value: sql<string>`${field}`.as('value'),
+        ...(projection === 'scores'
+          ? {
+              score: sql<number | null>`(
+                SELECT max(${topicArticleRankings.score})
+                FROM ${eventArticles}
+                JOIN ${topicArticleRankings}
+                  ON ${topicArticleRankings.articleId} = ${eventArticles.articleId}
+                WHERE ${eventArticles.eventId} = ${events.id}
+                  AND ${topicArticleRankings.topicId} = ${topics.id}
+              )`.as('score'),
+            }
+          : {}),
+      })
       .from(userTopics)
       .innerJoin(topics, eq(topics.id, userTopics.topicId))
       .innerJoin(
@@ -313,6 +350,7 @@ export class EventsRepository {
     condition?: SQL,
     topicNames = sql<string[]>`ARRAY[]::text[]`,
     userId?: string,
+    topicScores = sql<TopicScores>`'{}'::jsonb`,
   ): Promise<FeedEvent[]> {
     const rows = await this.database.db
       .select({
@@ -329,6 +367,7 @@ export class EventsRepository {
           firstSeenAt: events.firstSeenAt,
           lastMaterialUpdateAt: events.lastMaterialUpdateAt,
           topics: topicNames,
+          topicScores,
           readAt: userEventReads.readAt,
         },
         article: {

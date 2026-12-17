@@ -35,11 +35,14 @@ export function EventCard({
               🔥
             </Text>
           )}
-          {event.topics.map((topic) => (
-            <Text style={styles.tag} key={topic}>
-              {topic}
-            </Text>
-          ))}
+          {event.topics.map((topic) => {
+            const score = event.topicScores?.[topic];
+            return (
+              <Text style={styles.tag} key={topic}>
+                {typeof score === 'number' ? `${topic} (${score}/10)` : topic}
+              </Text>
+            );
+          })}
         </View>
         <Text style={styles.date}>
           {dateFormat.format(getEventDate(event))}

@@ -1,4 +1,9 @@
-import { Pressable, StyleSheet } from 'react-native';
+import {
+  Pressable,
+  StyleSheet,
+  type StyleProp,
+  type ViewStyle,
+} from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { iconPaths } from '../../client/src/icon-paths';
 import { brandPath } from './brand-path';
@@ -18,7 +23,12 @@ export const fontSizes = {
   title: 26,
 } as const;
 
-type IconName = keyof typeof iconPaths;
+const paths = {
+  ...iconPaths,
+  edit: 'm14 6 4 4M4 20l5-1L20 8a2.8 2.8 0 0 0-4-4L5 15z',
+};
+
+type IconName = keyof typeof paths;
 
 export function Icon({
   name,
@@ -41,7 +51,7 @@ export function Icon({
       style={flipped ? styles.flipped : undefined}
     >
       <Path
-        d={iconPaths[name]}
+        d={paths[name]}
         fill={filled ? color : 'none'}
         stroke={color}
         strokeWidth={1.75}
@@ -60,6 +70,7 @@ export function IconButton({
   color,
   disabled,
   size,
+  style,
 }: {
   icon: IconName;
   label: string;
@@ -68,13 +79,14 @@ export function IconButton({
   color?: string;
   disabled?: boolean;
   size?: number;
+  style?: StyleProp<ViewStyle>;
 }) {
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ selected: active, disabled }}
-      style={styles.iconButton}
+      style={[styles.iconButton, style]}
       onPress={onPress}
       disabled={disabled}
     >
