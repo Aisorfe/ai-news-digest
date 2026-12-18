@@ -20,6 +20,7 @@ tests {
     expect(events).to.be.an("array");
     for (const event of events) {
       expect(event.isHot).to.be.a("boolean");
+      expect(event.notificationTitle === null || typeof event.notificationTitle === "string").to.equal(true);
     }
   });
 }

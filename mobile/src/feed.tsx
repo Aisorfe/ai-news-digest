@@ -54,6 +54,7 @@ import {
 import { BrandIcon, fonts, fontSizes, Icon, IconButton } from './feed-ui';
 import { TopicEditor, type FeedTopic } from './topic-editor';
 import { WorkerStatus } from './worker-status';
+import { useBackgroundNotifications } from './background-notifications';
 
 const eventGap = 10;
 
@@ -102,6 +103,7 @@ export function MobileFeed({
   const [workerOpen, setWorkerOpen] = useState(false);
   const [editingTopic, setEditingTopic] = useState<FeedTopic | 'new'>();
   const [topics, setTopics] = useState<FeedTopic[]>([]);
+  const [topicsReady, setTopicsReady] = useState(false);
   const [topicsOpen, setTopicsOpen] = useState(false);
   const [reduceMotion, setReduceMotion] = useState(true);
   const [topicsFailed, setTopicsFailed] = useState(false);
@@ -189,6 +191,16 @@ export function MobileFeed({
     setRevision((value) => value + 1);
   }, []);
 
+  useBackgroundNotifications(
+    apiFetch,
+    subject,
+    topicsReady
+      ? topics.some((topic) => topic.notificationsEnabled)
+      : undefined,
+    sidebar,
+    refresh,
+  );
+
   useEffect(() => {
     let wasInBackground = AppState.currentState === 'background';
     const subscription = AppState.addEventListener('change', (state) => {
@@ -227,12 +239,13 @@ export function MobileFeed({
 
     void refreshSidebar();
     const sidebarTimer = setInterval(() => {
-      if (AppState.currentState === 'active') void refreshSidebar();
+      if (AppState.currentState === 'active') refresh();
     }, 30_000);
     void getTopics(apiFetch, controller.signal).then(
       (result) => {
         if (controller.signal.aborted) return;
         setTopics(result);
+        setTopicsReady(true);
         setTopicId((id) =>
           result.some((topic) => topic.id === id) ? id : undefined,
         );
@@ -245,7 +258,7 @@ export function MobileFeed({
       controller.abort();
       clearInterval(sidebarTimer);
     };
-  }, [apiFetch, revision]);
+  }, [apiFetch, revision, refresh]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -363,8 +376,17 @@ export function MobileFeed({
     (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt),
   );
 
-  async function addTopic(text: string, score: number) {
-    const topic = await createTopic(apiFetch, text, score);
+  async function addTopic(
+    text: string,
+    score: number,
+    notificationsEnabled: boolean,
+  ) {
+    const topic = await createTopic(
+      apiFetch,
+      text,
+      score,
+      notificationsEnabled,
+    );
     setTopics((current) =>
       current.some(({ id }) => id === topic.id) ? current : [...current, topic],
     );
@@ -373,13 +395,17 @@ export function MobileFeed({
     refresh();
   }
 
-  async function saveTopicScore(id: string, minArticleScore: number) {
+  async function saveTopicSettings(
+    id: string,
+    minArticleScore: number | undefined,
+    notificationsEnabled: boolean | undefined,
+  ) {
     const response = await apiFetch(
       `/users/me/topics/${encodeURIComponent(id)}`,
       {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ minArticleScore }),
+        body: JSON.stringify({ minArticleScore, notificationsEnabled }),
       },
     );
     if (!response.ok)
@@ -782,7 +808,9 @@ export function MobileFeed({
           topic={editingTopic}
           reduceMotion={reduceMotion}
           onClose={() => setEditingTopic(undefined)}
-          onSave={(score) => saveTopicScore(editingTopic.id, score)}
+          onSave={(score, notificationsEnabled) =>
+            saveTopicSettings(editingTopic.id, score, notificationsEnabled)
+          }
           onDelete={() => removeTopic(editingTopic.id)}
         />
       ) : null}

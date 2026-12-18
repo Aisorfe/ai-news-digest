@@ -18,7 +18,12 @@ export function createApiFetch(
   };
 }
 
-export type Topic = { id: string; text: string; createdAt: string };
+export type Topic = {
+  id: string;
+  text: string;
+  createdAt: string;
+  notificationsEnabled: boolean;
+};
 
 type Article = {
   id: string;
@@ -43,9 +48,13 @@ export type FeedEvent = {
 
 export type FeedPage = { events: FeedEvent[]; nextCursor: string | null };
 export type FeedSidebar = {
+  userId: string | null;
   total: number;
   counts: Record<string, number>;
-  events: (Pick<FeedEvent, 'id' | 'topics' | 'readAt'> & { isHot?: boolean })[];
+  events: (Pick<FeedEvent, 'id' | 'topics' | 'readAt'> & {
+    isHot?: boolean;
+    notificationTitle: string | null;
+  })[];
 };
 
 export type Sort = 'updated' | 'publishedAt' | 'articleCount';
@@ -159,12 +168,17 @@ export async function createTopic(
   apiFetch: ApiFetch,
   text: string,
   minArticleScore?: number,
+  notificationsEnabled?: boolean,
 ): Promise<Topic> {
   const create = () =>
     apiFetch('/users/me/topics', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text: text.trim(), minArticleScore }),
+      body: JSON.stringify({
+        text: text.trim(),
+        minArticleScore,
+        notificationsEnabled,
+      }),
     });
   let response = await create();
   if (response.status === 404) {

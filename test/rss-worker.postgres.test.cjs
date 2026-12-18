@@ -432,6 +432,76 @@ test(
             const [bobEvent] = (await feed('bob')).body;
             assert.equal(bobEvent.summary, 'Standard excluded');
             assert.deepEqual(bobEvent.topics, ['other user']);
+            const sidebar = async (token) =>
+              (
+                await request(app, 'GET', '/users/me/feed/sidebar', undefined, {
+                  authorization: 'Bearer ' + token,
+                })
+              ).body;
+            const defaultSidebar = await sidebar('alice');
+            assert.equal(defaultSidebar.userId, alice.id);
+            assert.deepEqual(
+              defaultSidebar.events.map(
+                ({ notificationTitle }) => notificationTitle,
+              ),
+              [null, null],
+            );
+            await pool.query(
+              'UPDATE user_topics SET notifications_enabled=true WHERE user_id=$1 AND topic_id=$2',
+              [alice.id, normal],
+            );
+            const enabledSidebar = await sidebar('alice');
+            assert.deepEqual(
+              new Map(
+                enabledSidebar.events.map(({ id, notificationTitle }) => [
+                  id,
+                  notificationTitle,
+                ]),
+              ),
+              new Map([
+                [older, 'older'],
+                [newer, null],
+              ]),
+            );
+            await pool.query(
+              'UPDATE user_topics SET notifications_enabled=true WHERE user_id=$1 AND topic_id=$2',
+              [alice.id, critical],
+            );
+            const bothEnabled = await sidebar('alice');
+            assert.deepEqual(
+              new Map(
+                bothEnabled.events.map(({ id, notificationTitle }) => [
+                  id,
+                  notificationTitle,
+                ]),
+              ),
+              new Map([
+                [older, 'older'],
+                [newer, 'newer'],
+              ]),
+            );
+            assert.equal(bothEnabled.events.length, 2);
+            const bobSidebar = await sidebar('bob');
+            assert.equal(bobSidebar.userId, bob.id);
+            assert.deepEqual(
+              bobSidebar.events.map(
+                ({ notificationTitle }) => notificationTitle,
+              ),
+              [null],
+            );
+            await pool.query(
+              'INSERT INTO user_event_reads(user_id,event_id) VALUES ($1,$2)',
+              [alice.id, older],
+            );
+            assert.equal(
+              (await sidebar('alice')).events.find(({ id }) => id === older)
+                .notificationTitle,
+              null,
+            );
+            await pool.query(
+              'DELETE FROM user_event_reads WHERE user_id=$1 AND event_id=$2',
+              [alice.id, older],
+            );
             const filtered = await feed('alice', normal);
             assert.equal(filtered.status, 200);
             assert.deepEqual(filtered.body, [aliceFeed.body[1]]);
@@ -1017,9 +1087,13 @@ test(
           const [candidate] = await matching.findPending(10, undefined, true);
           assert.equal(await matching.save(candidate, true), true);
           assert.equal((await feed.listFeed(firstUser)).length, 1);
-          await topicsRepository.updateScore(firstUser, first, 7);
+          await topicsRepository.updateSettings(firstUser, first, {
+            minArticleScore: 7,
+          });
           assert.equal((await feed.listFeed(firstUser)).length, 0);
-          await topicsRepository.updateScore(firstUser, first, 6);
+          await topicsRepository.updateSettings(firstUser, first, {
+            minArticleScore: 6,
+          });
           assert.equal((await feed.listFeed(firstUser)).length, 1);
           await pool.query('DELETE FROM topic_events WHERE topic_id = $1', [
             first,
@@ -1040,7 +1114,9 @@ test(
           assert.ok(secondTopic.nextRankingAt instanceof Date);
 
           rejectSecondResponse = false;
-          await topicsRepository.updateScore(secondUser, second, 7);
+          await topicsRepository.updateSettings(secondUser, second, {
+            minArticleScore: 7,
+          });
           await pool.query('UPDATE topics SET next_article_ranking_at = now()');
           assert.equal(await ranking.rankNextTopic(), true);
           assert.equal(await ranking.rankNextTopic(), true);
@@ -1055,7 +1131,9 @@ test(
             ),
             [first],
           );
-          await topicsRepository.updateScore(secondUser, second, 6);
+          await topicsRepository.updateSettings(secondUser, second, {
+            minArticleScore: 6,
+          });
           assert.equal(
             (await matching.findPending(10, undefined, true)).length,
             2,

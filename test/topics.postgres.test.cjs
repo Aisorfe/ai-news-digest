@@ -186,6 +186,7 @@ test(
           assert.equal(again.status, 200);
           assert.deepEqual(again.body, first.body);
           assert.equal(first.body.minArticleScore, 6);
+          assert.equal(first.body.notificationsEnabled, false);
           const topicUrl = `/users/me/topics/${first.body.id}`;
           assert.equal(
             (
@@ -220,6 +221,40 @@ test(
           );
           assert.equal(updated.status, 200);
           assert.equal(updated.body.minArticleScore, 8);
+          const enabled = await request(
+            app,
+            'PATCH',
+            topicUrl,
+            { notificationsEnabled: true },
+            aliceHeaders,
+          );
+          assert.equal(enabled.status, 200);
+          assert.equal(enabled.body.notificationsEnabled, true);
+          assert.equal(enabled.body.minArticleScore, 8);
+          assert.equal(
+            (
+              await request(
+                app,
+                'PATCH',
+                topicUrl,
+                { notificationsEnabled: false },
+                bobHeaders,
+              )
+            ).status,
+            404,
+          );
+          assert.equal(
+            (
+              await request(
+                app,
+                'PATCH',
+                topicUrl,
+                { notificationsEnabled: 'false' },
+                aliceHeaders,
+              )
+            ).status,
+            400,
+          );
           const listed = await request(
             app,
             'GET',
@@ -228,6 +263,7 @@ test(
             aliceHeaders,
           );
           assert.equal(listed.body[0].minArticleScore, 8);
+          assert.equal(listed.body[0].notificationsEnabled, true);
           assert.deepEqual(await counts(), {
             topics: 1,
             subscriptions: 1,
@@ -253,7 +289,7 @@ test(
             ).rows[0],
             {
               user_id: alice.id,
-              notifications_enabled: false,
+              notifications_enabled: true,
               critical_only: false,
             },
           );

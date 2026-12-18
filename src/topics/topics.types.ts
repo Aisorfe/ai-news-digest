@@ -17,5 +17,6 @@ export interface TopicResponse {
   id: string;
   text: string;
   minArticleScore: number;
+  notificationsEnabled: boolean;
   createdAt: string;
 }

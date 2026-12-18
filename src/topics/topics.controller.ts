@@ -17,7 +17,8 @@ import {
   CreateTopicDto,
   CreateTopicPipe,
   CreateTopicsPipe,
-  UpdateTopicScorePipe,
+  UpdateTopicSettingsPipe,
+  type TopicSettings,
 } from './create-topic.dto';
 import { TopicsService } from './topics.service';
 
@@ -32,12 +33,12 @@ export class TopicsController {
   }
 
   @Patch(':topicId')
-  updateScore(
+  updateSettings(
     @CurrentUser() user: AuthenticatedUser,
     @Param('topicId', ParseUUIDPipe) topicId: string,
-    @Body(UpdateTopicScorePipe) minArticleScore: number,
+    @Body(UpdateTopicSettingsPipe) settings: TopicSettings,
   ) {
-    return this.topics.updateScore(user, topicId, minArticleScore);
+    return this.topics.updateSettings(user, topicId, settings);
   }
 
   @Delete(':topicId')

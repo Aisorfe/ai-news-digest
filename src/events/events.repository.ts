@@ -92,7 +92,7 @@ export class EventsRepository {
     const user = await this.findUser(identity);
     if (!user) {
       if (options && 'sidebar' in options)
-        return { total: 0, counts: {}, events: [] };
+        return { userId: null, total: 0, counts: {}, events: [] };
       return options && 'limit' in options
         ? { events: [], nextCursor: null }
         : [];
@@ -103,6 +103,9 @@ export class EventsRepository {
     const count = sql`(SELECT count(*) FROM ${eventArticles} WHERE ${eventArticles.eventId} = ${events.id})`;
     const isHot = sql<boolean>`${count} >= 5`;
     if (options && 'sidebar' in options) {
+      const notificationsEnabled = exists(
+        this.matchingTopics(user.id, undefined, 'names', true),
+      );
       const index = await db
         .select({
           id: events.id,
@@ -112,6 +115,9 @@ export class EventsRepository {
             string[]
           >`ARRAY${this.matchingTopics(user.id, undefined, 'ids')}`,
           readAt: userEventReads.readAt,
+          notificationTitle: sql<
+            string | null
+          >`CASE WHEN ${notificationsEnabled} AND ${userEventReads.readAt} IS NULL THEN ${events.title} ELSE NULL END`,
         })
         .from(events)
         .leftJoin(userEventReads, this.readForUser(user.id))
@@ -122,6 +128,7 @@ export class EventsRepository {
           counts.set(name, (counts.get(name) ?? 0) + 1);
       }
       return {
+        userId: user.id,
         total: index.length,
         counts: Object.fromEntries(counts),
         events: index,
@@ -275,6 +282,7 @@ export class EventsRepository {
     userId: string,
     filterTopicId?: string,
     projection: 'names' | 'ids' | 'scores' | 'matchedAt' = 'names',
+    notificationsOnly = false,
   ) {
     const db = this.database.db;
     const field = projection === 'ids' ? topics.id : topics.topicText;
@@ -316,6 +324,9 @@ export class EventsRepository {
       .where(
         and(
           eq(userTopics.userId, userId),
+          notificationsOnly
+            ? eq(userTopics.notificationsEnabled, true)
+            : undefined,
           filterTopicId === undefined
             ? undefined
             : eq(userTopics.topicId, filterTopicId),

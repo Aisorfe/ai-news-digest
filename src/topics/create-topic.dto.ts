@@ -3,6 +3,7 @@ import { BadRequestException, Injectable, PipeTransform } from '@nestjs/common';
 export class CreateTopicDto {
   text!: string;
   minArticleScore?: number;
+  notificationsEnabled?: boolean;
 }
 
 export function parseCreateTopic(value: unknown): CreateTopicDto {
@@ -11,7 +12,8 @@ export function parseCreateTopic(value: unknown): CreateTopicDto {
     typeof value !== 'object' ||
     Array.isArray(value) ||
     Object.keys(value).some(
-      (key) => key !== 'text' && key !== 'minArticleScore',
+      (key) =>
+        !['text', 'minArticleScore', 'notificationsEnabled'].includes(key),
     ) ||
     !Object.hasOwn(value, 'text') ||
     !('text' in value) ||
@@ -19,13 +21,10 @@ export function parseCreateTopic(value: unknown): CreateTopicDto {
     !value.text.trim()
   ) {
     throw new BadRequestException(
-      'Body must contain a non-empty text string and may include minArticleScore',
+      'Body must contain a non-empty text string and may include minArticleScore and notificationsEnabled',
     );
   }
-  const text = value.text.trim();
-  return Object.hasOwn(value, 'minArticleScore') && 'minArticleScore' in value
-    ? { text, minArticleScore: parseMinArticleScore(value.minArticleScore) }
-    : { text };
+  return { text: value.text.trim(), ...parseTopicSettings(value) };
 }
 
 @Injectable()
@@ -62,19 +61,41 @@ function parseMinArticleScore(value: unknown): number {
   return value;
 }
 
+export type TopicSettings = Omit<CreateTopicDto, 'text'>;
+
+function parseTopicSettings(value: object): TopicSettings {
+  const settings: TopicSettings = {};
+  if ('minArticleScore' in value) {
+    settings.minArticleScore = parseMinArticleScore(value.minArticleScore);
+  }
+  if ('notificationsEnabled' in value) {
+    if (typeof value.notificationsEnabled !== 'boolean') {
+      throw new BadRequestException('notificationsEnabled must be a boolean');
+    }
+    settings.notificationsEnabled = value.notificationsEnabled;
+  }
+  return settings;
+}
+
 @Injectable()
-export class UpdateTopicScorePipe implements PipeTransform<unknown, number> {
-  transform(value: unknown): number {
+export class UpdateTopicSettingsPipe implements PipeTransform<
+  unknown,
+  TopicSettings
+> {
+  transform(value: unknown): TopicSettings {
     if (
       !value ||
       typeof value !== 'object' ||
       Array.isArray(value) ||
-      Object.keys(value).length !== 1 ||
-      !Object.hasOwn(value, 'minArticleScore') ||
-      !('minArticleScore' in value)
+      Object.keys(value).length === 0 ||
+      Object.keys(value).some(
+        (key) => !['minArticleScore', 'notificationsEnabled'].includes(key),
+      )
     ) {
-      throw new BadRequestException('Body must contain only minArticleScore');
+      throw new BadRequestException(
+        'Body must contain minArticleScore or notificationsEnabled',
+      );
     }
-    return parseMinArticleScore(value.minArticleScore);
+    return parseTopicSettings(value);
   }
 }

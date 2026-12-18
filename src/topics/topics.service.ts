@@ -11,7 +11,11 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { validateIdentity } from '../auth/auth';
 import type { AuthenticatedUser } from '../auth/authenticated-user';
-import { parseCreateTopic, type CreateTopicDto } from './create-topic.dto';
+import {
+  parseCreateTopic,
+  type CreateTopicDto,
+  type TopicSettings,
+} from './create-topic.dto';
 import { validateTopicPlan } from './topic-plan';
 import { TopicQueryGenerator } from './topic-query.generator';
 import { TopicsRepository } from './topics.repository';
@@ -53,15 +57,15 @@ export class TopicsService {
     );
   }
 
-  async updateScore(
+  async updateSettings(
     identity: AuthenticatedUser,
     topicId: string,
-    minArticleScore: number,
+    settings: TopicSettings,
   ): Promise<TopicResponse> {
-    const topic = await this.repository.updateScore(
+    const topic = await this.repository.updateSettings(
       validateIdentity(identity),
       topicId,
-      minArticleScore,
+      settings,
     );
     if (!topic) throw new NotFoundException('Topic not found');
     return this.topicResponse(topic);
@@ -69,7 +73,8 @@ export class TopicsService {
 
   async create(identity: AuthenticatedUser, body: unknown) {
     const current = validateIdentity(identity);
-    const { text, minArticleScore } = parseCreateTopic(body);
+    const { text, minArticleScore, notificationsEnabled } =
+      parseCreateTopic(body);
     const user = await this.repository.findUser(current);
     if (!user) throw new NotFoundException('Local user profile not found');
     const existing = await this.repository.findExisting(user.id, text);
@@ -96,6 +101,7 @@ export class TopicsService {
       this.source,
       this.sourceParams,
       minArticleScore,
+      notificationsEnabled,
     );
     return this.response(result.topic, result.created);
   }

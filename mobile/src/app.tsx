@@ -24,6 +24,7 @@ import {
 } from 'react-native-safe-area-context';
 import { createApiFetch, ensureProfile } from '../../client/src/api';
 import { MobileFeed } from './feed';
+import { stopBackgroundNotifications } from './background-notifications';
 import { fonts, fontSizes } from './feed-ui';
 
 type MobileConfig = {
@@ -94,7 +95,12 @@ function SessionScreen({
     }
   }
 
-  const signOut = () => void runAuth(() => clearSession({}, { customScheme }));
+  const signOut = () =>
+    void runAuth(async () => {
+      await stopBackgroundNotifications(true).catch(() => undefined);
+      await clearSession({}, { customScheme });
+      await stopBackgroundNotifications(true).catch(() => undefined);
+    });
 
   if (sessionLoading) {
     return <LoadingSplash />;

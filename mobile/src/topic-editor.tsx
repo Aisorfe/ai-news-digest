@@ -7,6 +7,7 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
@@ -39,11 +40,21 @@ type TopicEditorProps = {
   reduceMotion: boolean;
   onClose: () => void;
 } & (
-  | { mode: 'create'; onSave: (text: string, score: number) => Promise<void> }
+  | {
+      mode: 'create';
+      onSave: (
+        text: string,
+        score: number,
+        notificationsEnabled: boolean,
+      ) => Promise<void>;
+    }
   | {
       mode: 'edit';
       topic: FeedTopic;
-      onSave: (score: number) => Promise<void>;
+      onSave: (
+        score: number | undefined,
+        notificationsEnabled: boolean | undefined,
+      ) => Promise<void>;
       onDelete: () => Promise<void>;
     }
 );
@@ -54,6 +65,11 @@ export function TopicEditor(props: TopicEditorProps) {
   const buttonTitle = creating ? 'Добавить тему' : 'Сохранить';
   const currentScore = creating ? 5 : (props.topic.minArticleScore ?? 6);
   const [text, setText] = useState('');
+  const initialNotifications = creating
+    ? false
+    : (props.topic.notificationsEnabled ?? false);
+  const [notificationsEnabled, setNotificationsEnabled] =
+    useState(initialNotifications);
   const currentOption =
     options.filter(({ score }) => score <= currentScore).pop() ?? options[0];
   const [selected, setSelected] = useState<number>();
@@ -86,15 +102,24 @@ export function TopicEditor(props: TopicEditorProps) {
       setError('Опишите тему.');
       return;
     }
-    if (!creating && (selected === undefined || selected === currentScore)) {
+    if (
+      !creating &&
+      (selected === undefined || selected === currentScore) &&
+      notificationsEnabled === initialNotifications
+    ) {
       onClose();
       return;
     }
     const score = selected ?? currentOption.score;
     void submit('save', () =>
       props.mode === 'create'
-        ? props.onSave(text.trim(), score)
-        : props.onSave(score),
+        ? props.onSave(text.trim(), score, notificationsEnabled)
+        : props.onSave(
+            selected === currentScore ? undefined : selected,
+            notificationsEnabled === initialNotifications
+              ? undefined
+              : notificationsEnabled,
+          ),
     );
   }
 
@@ -193,6 +218,22 @@ export function TopicEditor(props: TopicEditorProps) {
                   </Pressable>
                 );
               })}
+            </View>
+            <View style={styles.notificationRow}>
+              <Text style={[styles.topic, styles.notificationLabel]}>
+                Включить уведомления
+              </Text>
+              <Switch
+                accessibilityLabel="Включить уведомления"
+                value={notificationsEnabled}
+                disabled={busy}
+                onValueChange={(enabled) => {
+                  setNotificationsEnabled(enabled);
+                  setError(undefined);
+                }}
+                trackColor={{ true: '#22c55e' }}
+                ios_backgroundColor="#383838"
+              />
             </View>
             {error && (
               <Text accessibilityRole="alert" style={styles.error}>
@@ -295,6 +336,13 @@ const styles = StyleSheet.create({
     fontSize: fontSizes.body,
   },
   options: { gap: 8 },
+  notificationRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 8,
+  },
+  notificationLabel: { flex: 1 },
   option: {
     flexDirection: 'row',
     alignItems: 'flex-start',

@@ -10,6 +10,7 @@ import {
   topicArticleRankings,
 } from '../database/schema';
 import type { AuthenticatedUser } from '../auth/authenticated-user';
+import type { TopicSettings } from './create-topic.dto';
 import type { TopicPlan } from './topics.types';
 import { TOPIC_RANKING_WAIT_FOR_RSS_MS } from './ranking-schedule';
 
@@ -20,6 +21,10 @@ const topicFields = {
   minArticleScore: topics.minArticleScore,
   createdAt: topics.createdAt,
 };
+const subscribedTopicFields = {
+  ...topicFields,
+  notificationsEnabled: userTopics.notificationsEnabled,
+};
 
 @Injectable()
 export class TopicsRepository {
@@ -27,7 +32,7 @@ export class TopicsRepository {
 
   list(identity: AuthenticatedUser) {
     return this.database.db
-      .select(topicFields)
+      .select(subscribedTopicFields)
       .from(users)
       .innerJoin(userTopics, eq(userTopics.userId, users.id))
       .innerJoin(topics, eq(topics.id, userTopics.topicId))
@@ -80,7 +85,7 @@ export class TopicsRepository {
     reader: Reader = this.database.db,
   ) {
     return reader
-      .select(topicFields)
+      .select(subscribedTopicFields)
       .from(userTopics)
       .innerJoin(topics, eq(topics.id, userTopics.topicId))
       .where(and(eq(userTopics.userId, userId), eq(topics.topicText, text)))
@@ -88,38 +93,55 @@ export class TopicsRepository {
       .then(([topic]) => topic);
   }
 
-  async updateScore(
+  async updateSettings(
     identity: AuthenticatedUser,
     topicId: string,
-    minArticleScore: number,
+    { minArticleScore, notificationsEnabled }: TopicSettings,
   ) {
     return this.database.db.transaction(async (tx) => {
-      const subscription = tx
-        .select({ id: users.id })
+      const [subscription] = await tx
+        .select({ userId: userTopics.userId })
         .from(userTopics)
         .innerJoin(users, eq(users.id, userTopics.userId))
         .where(
           and(
-            eq(userTopics.topicId, topics.id),
+            eq(userTopics.topicId, topicId),
             eq(users.authIssuer, identity.iss),
             eq(users.authSubject, identity.sub),
           ),
-        );
+        )
+        .for('update', { of: userTopics });
+      if (!subscription) return undefined;
+      const subscribed = and(
+        eq(userTopics.topicId, topicId),
+        eq(userTopics.userId, subscription.userId),
+      );
+      if (notificationsEnabled !== undefined) {
+        await tx
+          .update(userTopics)
+          .set({ notificationsEnabled })
+          .where(subscribed);
+      }
+      if (minArticleScore !== undefined) {
+        await tx
+          .update(topics)
+          .set({ minArticleScore, updatedAt: sql`now()` })
+          .where(eq(topics.id, topicId));
+        await tx
+          .update(topicArticleRankings)
+          .set({ selected: gte(topicArticleRankings.score, minArticleScore) })
+          .where(
+            and(
+              eq(topicArticleRankings.topicId, topicId),
+              isNotNull(topicArticleRankings.score),
+            ),
+          );
+      }
       const [topic] = await tx
-        .update(topics)
-        .set({ minArticleScore, updatedAt: sql`now()` })
-        .where(and(eq(topics.id, topicId), exists(subscription)))
-        .returning(topicFields);
-      if (!topic) return undefined;
-      await tx
-        .update(topicArticleRankings)
-        .set({ selected: gte(topicArticleRankings.score, minArticleScore) })
-        .where(
-          and(
-            eq(topicArticleRankings.topicId, topicId),
-            isNotNull(topicArticleRankings.score),
-          ),
-        );
+        .select(subscribedTopicFields)
+        .from(userTopics)
+        .innerJoin(topics, eq(topics.id, userTopics.topicId))
+        .where(subscribed);
       return topic;
     });
   }
@@ -131,6 +153,7 @@ export class TopicsRepository {
     source: string,
     sourceParams: Record<string, unknown>,
     minArticleScore?: number,
+    notificationsEnabled = false,
   ) {
     return this.database.db.transaction(
       async (tx) => {
@@ -153,7 +176,9 @@ export class TopicsRepository {
           })
           .returning(topicFields);
         if (!topic) throw new Error('Topic insert returned no row');
-        await tx.insert(userTopics).values({ userId, topicId: topic.id });
+        await tx
+          .insert(userTopics)
+          .values({ userId, topicId: topic.id, notificationsEnabled });
 
         // Единый порядок захвата уникальных ключей уменьшает риск взаимных блокировок.
         for (const query of [...plan.queries].sort((a, b) =>
@@ -202,7 +227,7 @@ export class TopicsRepository {
             searchQueryId: queryRow.id,
           });
         }
-        return { topic, created: true };
+        return { topic: { ...topic, notificationsEnabled }, created: true };
       },
       { isolationLevel: 'read committed' },
     );

@@ -18,6 +18,8 @@ module.exports = {
     customScheme: scheme,
   },
   plugins: [
+    'expo-background-task',
+    './with-local-notifications',
     [
       'expo-splash-screen',
       {
