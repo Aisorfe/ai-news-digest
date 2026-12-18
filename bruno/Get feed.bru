@@ -5,16 +5,20 @@ meta {
 }
 
 get {
-  url: {{baseUrl}}/users/me/feed?topicId=a544caf9-9be9-4739-8617-347c717a9a06&sort=articleCount
+  url: {{baseUrl}}/users/me/feed?topicId=a544caf9-9be9-4739-8617-347c717a9a06
   body: none
   auth: bearer
 }
 
 params:query {
   topicId: a544caf9-9be9-4739-8617-347c717a9a06
-  sort: articleCount
+  ~sort: articleCount
 }
 
 auth:bearer {
   token: {{token}}
+}
+
+docs {
+  По умолчанию события сортируются по времени подтверждения соответствия теме, новые первыми. Для общей ленты берётся самое позднее соответствие среди подписок.
 }

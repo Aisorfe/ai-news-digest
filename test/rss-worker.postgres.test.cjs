@@ -215,6 +215,7 @@ test(
         '0006_llm_usage.sql',
         '0007_all_llm_usage_stages.sql',
         '0008_last_article_ranking_at.sql',
+        '0009_user_event_reads.sql',
         '0010_article_ranking_scores.sql',
         '0011_topic_min_article_score.sql',
       ]) {
@@ -305,7 +306,7 @@ test(
         ).rows[0];
 
       await t.test(
-        'feed respects identity, current matches and subscription preferences',
+        'feed respects identity, latest saved decisions and subscription preferences',
         async () => {
           await reset();
           const [alice, bob] = (
@@ -427,6 +428,44 @@ test(
             const filtered = await feed('alice', normal);
             assert.equal(filtered.status, 200);
             assert.deepEqual(filtered.body, [aliceFeed.body[1]]);
+            // An older event can match one topic later than a newer event.
+            await pool.query(
+              "UPDATE topic_events SET matched_at = CASE WHEN event_id = $1 AND topic_id = $3 THEN '2026-01-03T00:00:00Z'::timestamptz WHEN event_id = $2 THEN '2026-01-02T00:00:00Z'::timestamptz ELSE '2026-01-01T00:00:00Z'::timestamptz END",
+              [older, newer, normal],
+            );
+            assert.deepEqual(
+              (await feed('alice')).body.map(({ id }) => id),
+              [older, newer],
+            );
+            assert.deepEqual(
+              (await feed('alice', critical)).body.map(({ id }) => id),
+              [newer, older],
+            );
+            const page = async (cursor) => {
+              const params = new URLSearchParams({ limit: '1' });
+              if (cursor) params.set('cursor', cursor);
+              const response = await request(
+                app,
+                'GET',
+                '/users/me/feed/page?' + params,
+                undefined,
+                { authorization: 'Bearer alice' },
+              );
+              assert.equal(response.status, 200);
+              return response.body;
+            };
+            const firstPage = await page();
+            assert.deepEqual(
+              firstPage.events.map(({ id }) => id),
+              [older],
+            );
+            assert.ok(firstPage.nextCursor);
+            const secondPage = await page(firstPage.nextCursor);
+            assert.deepEqual(
+              secondPage.events.map(({ id }) => id),
+              [newer],
+            );
+            assert.equal(secondPage.nextCursor, null);
             assert.deepEqual((await feed('alice', other)).body, []);
             assert.deepEqual((await feed('alice', randomUUID())).body, []);
             assert.equal((await feed('alice', 'invalid')).status, 400);
@@ -467,6 +506,15 @@ test(
               'UPDATE topics SET criteria_version=2 WHERE id=$1',
               [other],
             );
+            assert.deepEqual((await feed('bob')).body, [bobEvent]);
+            await pool.query(
+              'INSERT INTO topic_events(topic_id,criteria_version,event_id,event_version,is_match) VALUES ($1,2,$2,1,false)',
+              [other, excluded],
+            );
+            await pool.query(
+              'UPDATE topics SET criteria_version=3 WHERE id=$1',
+              [other],
+            );
             assert.deepEqual((await feed('bob')).body, []);
           } finally {
             await app.close();
@@ -475,7 +523,7 @@ test(
       );
 
       await t.test(
-        'topic matching deduplicates candidate paths and keys decisions by current versions',
+        'topic matching deduplicates candidate paths and only reevaluates new event versions',
         async () => {
           await reset();
           const firstTopic = await addTopic('first matching topic');
@@ -552,6 +600,20 @@ test(
               { is_match: true, is_critical: false },
             ],
           );
+          await pool.query('UPDATE topics SET criteria_version=2 WHERE id=$1', [
+            firstTopic,
+          ]);
+          assert.deepEqual(await repository.findPending(10), []);
+          assert.equal(
+            await repository.save(
+              {
+                ...candidates.find(({ topicId }) => topicId === firstTopic),
+                criteriaVersion: 2,
+              },
+              true,
+            ),
+            false,
+          );
           await pool.query('UPDATE events SET version=2 WHERE id=$1', [
             eventId,
           ]);
@@ -559,9 +621,6 @@ test(
           assert.equal(await repository.save(candidates[0], true), false);
           await pool.query('UPDATE events SET summary_version=2 WHERE id=$1', [
             eventId,
-          ]);
-          await pool.query('UPDATE topics SET criteria_version=2 WHERE id=$1', [
-            firstTopic,
           ]);
           const updated = await repository.findPending(10);
           assert.equal(updated.length, 2);

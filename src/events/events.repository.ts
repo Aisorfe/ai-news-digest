@@ -128,6 +128,8 @@ export class EventsRepository {
       };
     }
 
+    const appeared = sql`(SELECT extract(epoch from max(matched_at))
+      FROM ${this.matchingTopics(user.id, topicId, 'matchedAt')} AS matching)`;
     let nextCursor: string | null = null;
     let pageIds: string[] | undefined;
     if (options && 'limit' in options) {
@@ -139,7 +141,7 @@ export class EventsRepository {
             ? sql`coalesce((SELECT extract(epoch from max(${articles.publishedAt}))
           FROM ${eventArticles} JOIN ${articles} ON ${articles.id} = ${eventArticles.articleId}
           WHERE ${eventArticles.eventId} = ${events.id}), -1e20)`
-            : updated;
+            : appeared;
       const cursor = options.cursor;
       const rows = await db
         .select({
@@ -182,6 +184,7 @@ export class EventsRepository {
                   WHERE score IS NOT NULL
                 )`
               : undefined,
+            sort === undefined && !pageIds ? appeared : undefined,
           );
     if (pageIds) {
       const entriesById = new Map(entries.map((event) => [event.id, event]));
@@ -271,13 +274,16 @@ export class EventsRepository {
   private matchingTopics(
     userId: string,
     filterTopicId?: string,
-    projection: 'names' | 'ids' | 'scores' = 'names',
+    projection: 'names' | 'ids' | 'scores' | 'matchedAt' = 'names',
   ) {
     const db = this.database.db;
     const field = projection === 'ids' ? topics.id : topics.topicText;
     return db
       .selectDistinct({
         value: sql<string>`${field}`.as('value'),
+        ...(projection === 'matchedAt'
+          ? { matchedAt: sql`${topicEvents.matchedAt}`.as('matched_at') }
+          : {}),
         ...(projection === 'scores'
           ? {
               score: sql<number | null>`(
@@ -297,7 +303,14 @@ export class EventsRepository {
         topicEvents,
         and(
           eq(topicEvents.topicId, topics.id),
-          eq(topicEvents.criteriaVersion, topics.criteriaVersion),
+          eq(
+            topicEvents.criteriaVersion,
+            sql`(SELECT max(previous.criteria_version)
+              FROM ${topicEvents} AS previous
+              WHERE previous.topic_id = ${topics.id}
+                AND previous.event_id = ${events.id}
+                AND previous.event_version = ${events.version})`,
+          ),
         ),
       )
       .where(
@@ -351,6 +364,7 @@ export class EventsRepository {
     topicNames = sql<string[]>`ARRAY[]::text[]`,
     userId?: string,
     topicScores = sql<TopicScores>`'{}'::jsonb`,
+    appeared?: SQL,
   ): Promise<FeedEvent[]> {
     const rows = await this.database.db
       .select({
@@ -386,6 +400,7 @@ export class EventsRepository {
       .leftJoin(articles, eq(eventArticles.articleId, articles.id))
       .where(condition)
       .orderBy(
+        ...(appeared ? [desc(appeared)] : []),
         desc(events.lastMaterialUpdateAt),
         asc(events.id),
         asc(articles.id),

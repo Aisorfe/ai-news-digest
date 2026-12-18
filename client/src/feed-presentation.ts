@@ -1,7 +1,7 @@
 import type { FeedEvent, Sort } from './api';
 
 export const sortLabels = {
-  updated: 'По обновлению',
+  updated: 'По появлению в ленте',
   publishedAt: 'По дате публикации',
   articleCount: 'По числу статей',
 } satisfies Record<Sort, string>;

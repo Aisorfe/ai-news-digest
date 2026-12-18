@@ -79,7 +79,6 @@ export class TopicEventRepository {
                 and(
                   eq(topicEvents.topicId, topics.id),
                   eq(topicEvents.eventId, events.id),
-                  eq(topicEvents.criteriaVersion, topics.criteriaVersion),
                   eq(topicEvents.eventVersion, events.version),
                 ),
               ),
@@ -99,6 +98,11 @@ export class TopicEventRepository {
       WHERE t.id = ${candidate.topicId} AND t.criteria_version = ${candidate.criteriaVersion}
         AND e.id = ${candidate.eventId} AND e.version = ${candidate.eventVersion}
         AND e.summary_version = e.version
+        AND NOT EXISTS (
+          SELECT 1 FROM ${topicEvents} AS previous
+          WHERE previous.topic_id = t.id AND previous.event_id = e.id
+            AND previous.event_version = e.version
+        )
       FOR SHARE OF t, e
       ON CONFLICT (topic_id, criteria_version, event_id, event_version) DO NOTHING
     `);
