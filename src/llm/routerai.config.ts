@@ -19,13 +19,27 @@ export function readRouterAiConfig(
   if (typeof model !== 'string' || !model.trim()) {
     throw new Error('ROUTERAI_MODEL must be a non-empty string');
   }
+  const providerList = config.ROUTERAI_DEEPSEEK_PROVIDERS ?? '';
+  if (typeof providerList !== 'string') {
+    throw new Error(
+      'ROUTERAI_DEEPSEEK_PROVIDERS must be a comma-separated list',
+    );
+  }
+  const providers = providerList.trim()
+    ? providerList.split(',').map((provider) => provider.trim())
+    : [];
+  if (providers.some((provider) => !/^[a-z0-9][a-z0-9-]*$/.test(provider))) {
+    throw new Error(
+      'ROUTERAI_DEEPSEEK_PROVIDERS must contain valid provider IDs',
+    );
+  }
   const timeoutMs = Number(config.ROUTERAI_TIMEOUT_MS ?? 60000);
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 300000) {
     throw new Error(
       'ROUTERAI_TIMEOUT_MS must be an integer between 1 and 300000',
     );
   }
-  return { apiKey: apiKey.trim(), model: model.trim(), timeoutMs };
+  return { apiKey: apiKey.trim(), model: model.trim(), timeoutMs, providers };
 }
 
 export function readRouterAiEmbeddingConfig(config: Record<string, unknown>) {

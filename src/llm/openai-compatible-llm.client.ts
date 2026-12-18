@@ -103,7 +103,7 @@ export class OpenAiCompatibleLlmClient extends LlmClient {
     }
   }
 
-  private requestBody(request: LlmChatRequest) {
+  protected requestBody(request: LlmChatRequest) {
     const model = required('model', request.model ?? this.defaultModel);
     const messages = validateMessages(request.messages);
     const body: Record<string, unknown> = {
