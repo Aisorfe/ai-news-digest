@@ -38,6 +38,7 @@ export class ArticleEventMatcher {
       async (onCompletion) => {
         const completion = await this.client.complete({
           temperature: 0,
+          reasoningEffort: 'low',
           messages: [
             { role: 'system', content: ARTICLE_EVENT_MATCHER_SYSTEM_PROMPT },
             {

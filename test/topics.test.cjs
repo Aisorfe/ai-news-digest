@@ -81,6 +81,10 @@ test('topic DTO trims text and rejects empty, non-string or additional fields', 
 test('generator output validates counts, criteria, Latin script and normalized uniqueness', () => {
   const plan = validateTopicPlan(MOCK_TOPIC_PLAN);
   assert.equal(plan.queries.length, 5);
+  assert.deepEqual(
+    plan.matchCriteria.significance,
+    MOCK_TOPIC_PLAN.matchCriteria.significance,
+  );
   assert.equal(normalizeQuery('  ＵＴＡＨ\t Crime  '), 'utah crime');
   const mutations = [
     (p) => {
@@ -111,6 +115,15 @@ test('generator output validates counts, criteria, Latin script and normalized u
     },
     (p) => {
       p.matchCriteria.exclude = [1];
+    },
+    (p) => {
+      delete p.matchCriteria.significance;
+    },
+    (p) => {
+      p.matchCriteria.significance = 'Major developments';
+    },
+    (p) => {
+      p.matchCriteria.significance = [' '];
     },
     (p) => {
       delete p.matchCriteria.description;

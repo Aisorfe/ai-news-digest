@@ -16,6 +16,11 @@ export const MOCK_TOPIC_PLAN = {
       'The event concerns a crime, criminal investigation or criminal justice proceeding.',
       'The crime or proceeding took place in Utah or directly concerns a crime committed in Utah.',
     ],
+    significance: [
+      'Serious crimes or incidents affecting public safety.',
+      'Arrests, charges, and other substantive developments in criminal investigations.',
+      'Verdicts, sentences, and significant criminal court decisions.',
+    ],
     exclude: [
       'Events outside Utah without a direct connection to a crime in Utah.',
       'Fictional crime, entertainment, general politics and opinion without a specific criminal event.',

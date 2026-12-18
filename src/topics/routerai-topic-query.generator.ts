@@ -47,6 +47,7 @@ export class RouterAiTopicQueryGenerator extends TopicQueryGenerator {
               model: this.settings.model,
               temperature: 0.2,
               maxTokens: 4096,
+              reasoningEffort: 'high',
               messages: [
                 { role: 'system', content: TOPIC_QUERY_SYSTEM_PROMPT },
                 { role: 'user', content: JSON.stringify({ topic: text }) },

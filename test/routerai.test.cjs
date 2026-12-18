@@ -98,6 +98,7 @@ test('RouterAI sends Bearer auth, configured model, JSON mode and separate user 
   const body = JSON.parse(options.body);
   assert.equal(body.model, 'configured/model');
   assert.equal(body.stream, false);
+  assert.equal(body.reasoning_effort, 'high');
   assert.deepEqual(body.response_format, { type: 'json_object' });
   assert.deepEqual(body.messages, [
     { role: 'system', content: TOPIC_QUERY_SYSTEM_PROMPT },

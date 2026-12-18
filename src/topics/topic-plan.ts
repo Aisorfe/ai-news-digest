@@ -29,6 +29,7 @@ export function validateTopicPlan(value: unknown): TopicPlan {
   if (
     !nonempty(criteria.description) ||
     !strings(criteria.required) ||
+    !strings(criteria.significance) ||
     !strings(criteria.exclude)
   )
     invalid();
@@ -59,6 +60,7 @@ export function validateTopicPlan(value: unknown): TopicPlan {
     matchCriteria: {
       description: criteria.description.trim(),
       required: criteria.required.map((item) => item.trim()),
+      significance: criteria.significance.map((item) => item.trim()),
       exclude: criteria.exclude.map((item) => item.trim()),
     },
   };

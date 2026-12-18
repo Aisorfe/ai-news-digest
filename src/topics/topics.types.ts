@@ -7,6 +7,7 @@ export interface TopicPlan {
   matchCriteria: {
     description: string;
     required: string[];
+    significance: string[];
     exclude: string[];
   };
   queries: GeneratedQuery[];

@@ -515,6 +515,7 @@ test(
           const matcher = new TopicEventMatcher(settings, {
             async complete(request) {
               assert.equal(request.responseFormat, 'json_object');
+              assert.equal(request.reasoningEffort, 'low');
               assert.equal(request.signal, signal);
               assert.deepEqual(JSON.parse(request.messages[1].content), {
                 event: { summary: 'Standard' },
@@ -793,6 +794,16 @@ test(
           await reset();
           const first = await addTopic('first');
           const second = await addTopic('second');
+          const matchCriteria = {
+            description: 'Significant developments in the first topic',
+            required: ['A concrete development'],
+            significance: ['A major change within the topic'],
+            exclude: ['Routine speculation'],
+          };
+          await pool.query(
+            'UPDATE topics SET match_criteria = $1 WHERE id = $2',
+            [matchCriteria, first],
+          );
           const query = await addQuery(
             'already-polled',
             'google_news_rss',
@@ -836,12 +847,17 @@ test(
           let rejectSecondResponse = true;
           const from = new Date();
           ranking.client = {
-            complete: async ({ messages }) => {
-              const [, topic, input] = messages[0].content.match(
-                /\nTopic: ([^\n]+)\nHeadlines: (.+)$/,
+            complete: async ({ messages, reasoningEffort }) => {
+              assert.equal(reasoningEffort, 'low');
+              const [, topic, criteria, input] = messages[0].content.match(
+                /\nTopic: ([^\n]+)\nMatching criteria: (.+)\nHeadlines: (.+)$/,
               );
               const headlines = JSON.parse(input);
-              requests.push({ topic, headlines });
+              requests.push({
+                topic,
+                matchCriteria: JSON.parse(criteria),
+                headlines,
+              });
               const scores = headlines.map(({ id, title }) => ({
                 id,
                 score: title === 'Selected' ? 6 : 5,
@@ -875,6 +891,10 @@ test(
             'second',
           ]);
           for (const request of requests) {
+            assert.deepEqual(
+              request.matchCriteria,
+              request.topic === 'first' ? matchCriteria : {},
+            );
             const titles =
               selected < rejected
                 ? ['Selected', 'Rejected']

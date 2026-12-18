@@ -29,7 +29,7 @@ test('event matcher sends article summary and candidate standard summaries', asy
     'event-1',
   );
   assert.equal(request.temperature, 0);
-  assert.equal(request.reasoningEffort, undefined);
+  assert.equal(request.reasoningEffort, 'low');
   assert.deepEqual(request.messages[0], {
     role: 'system',
     content: ARTICLE_EVENT_MATCHER_SYSTEM_PROMPT,

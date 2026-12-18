@@ -67,6 +67,7 @@ export class RankingService implements BeforeApplicationShutdown {
           .select({
             id: topics.id,
             text: topics.topicText,
+            matchCriteria: topics.matchCriteria,
             minArticleScore: topics.minArticleScore,
           })
           .from(topics)
@@ -130,10 +131,14 @@ export class RankingService implements BeforeApplicationShutdown {
             id: `a${index + 1}`,
             title,
           }));
+          const promptFields = {
+            topic: topic.text,
+            match_criteria_json: JSON.stringify(topic.matchCriteria),
+            headlines_json: JSON.stringify(headlines),
+          };
           const prompt = ARTICLE_RANKING_PROMPT.replace(
-            /\{\{(topic|headlines_json)\}\}/g,
-            (_, field) =>
-              field === 'topic' ? topic.text : JSON.stringify(headlines),
+            /\{\{(topic|match_criteria_json|headlines_json)\}\}/g,
+            (_, field: keyof typeof promptFields) => promptFields[field],
           );
           try {
             scores = await trackLlmCall(
@@ -143,6 +148,7 @@ export class RankingService implements BeforeApplicationShutdown {
               async (onCompletion) => {
                 const completion = await this.client.complete({
                   signal: this.abort.signal,
+                  reasoningEffort: 'low',
                   messages: [{ role: 'user', content: prompt }],
                 });
                 onCompletion(completion);
