@@ -103,9 +103,6 @@ export class EventsRepository {
     const count = sql`(SELECT count(*) FROM ${eventArticles} WHERE ${eventArticles.eventId} = ${events.id})`;
     const isHot = sql<boolean>`${count} >= 5`;
     if (options && 'sidebar' in options) {
-      const notificationsEnabled = exists(
-        this.matchingTopics(user.id, undefined, 'names', true),
-      );
       const index = await db
         .select({
           id: events.id,
@@ -115,9 +112,11 @@ export class EventsRepository {
             string[]
           >`ARRAY${this.matchingTopics(user.id, undefined, 'ids')}`,
           readAt: userEventReads.readAt,
-          notificationTitle: sql<
-            string | null
-          >`CASE WHEN ${notificationsEnabled} AND ${userEventReads.readAt} IS NULL THEN ${events.title} ELSE NULL END`,
+          title: events.title,
+          summaryShort: events.summaryShort,
+          notificationTopics: sql<
+            string[]
+          >`ARRAY${this.matchingTopics(user.id, undefined, 'names', true)}`,
         })
         .from(events)
         .leftJoin(userEventReads, this.readForUser(user.id))
@@ -131,7 +130,13 @@ export class EventsRepository {
         userId: user.id,
         total: index.length,
         counts: Object.fromEntries(counts),
-        events: index,
+        events: index.map(({ title, summaryShort, ...event }) => ({
+          ...event,
+          notificationTitle:
+            event.notificationTopics.length && event.readAt === null
+              ? summaryShort?.trim() || title
+              : null,
+        })),
       };
     }
 

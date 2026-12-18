@@ -54,6 +54,7 @@ export type FeedSidebar = {
   events: (Pick<FeedEvent, 'id' | 'topics' | 'readAt'> & {
     isHot?: boolean;
     notificationTitle: string | null;
+    notificationTopics?: string[];
   })[];
 };
 

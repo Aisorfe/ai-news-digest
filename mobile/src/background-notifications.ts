@@ -101,7 +101,9 @@ function processSnapshot(
         await Notifications.scheduleNotificationAsync({
           identifier: `feed-event-${event.id}`,
           content: {
-            title: 'AI News Digest',
+            title:
+              (event.notificationTopics ?? event.topics).join(', ') ||
+              'AI News Digest',
             body: event.notificationTitle,
             sound: 'default',
             data: { eventId: event.id },

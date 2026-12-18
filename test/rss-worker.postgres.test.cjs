@@ -459,9 +459,14 @@ test(
                 ]),
               ),
               new Map([
-                [older, 'older'],
+                [older, 'Short older'],
                 [newer, null],
               ]),
+            );
+            assert.deepEqual(
+              enabledSidebar.events.find(({ id }) => id === older)
+                .notificationTopics,
+              ['normal'],
             );
             await pool.query(
               'UPDATE user_topics SET notifications_enabled=true WHERE user_id=$1 AND topic_id=$2',
@@ -476,9 +481,14 @@ test(
                 ]),
               ),
               new Map([
-                [older, 'older'],
-                [newer, 'newer'],
+                [older, 'Short older'],
+                [newer, 'Short newer'],
               ]),
+            );
+            assert.deepEqual(
+              bothEnabled.events.find(({ id }) => id === older)
+                .notificationTopics,
+              ['critical', 'normal'],
             );
             assert.equal(bothEnabled.events.length, 2);
             const bobSidebar = await sidebar('bob');
