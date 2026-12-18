@@ -218,6 +218,7 @@ test(
         '0009_user_event_reads.sql',
         '0010_article_ranking_scores.sql',
         '0011_topic_min_article_score.sql',
+        '0012_polite_hulk.sql',
       ]) {
         await pool.query(
           readFileSync(
@@ -344,6 +345,10 @@ test(
             [normal, critical, other, older, newer, excluded, stale],
           );
           await pool.query(
+            "UPDATE events SET news_type='new_information' WHERE id=$1",
+            [newer],
+          );
+          await pool.query(
             'UPDATE events SET version=2, summary_version=2 WHERE id=$1',
             [stale],
           );
@@ -399,6 +404,8 @@ test(
             const aliceFeed = await feed('alice');
             assert.equal(aliceFeed.status, 200);
             assert.equal(aliceFeed.body[0].summaryShort, 'Short newer');
+            assert.equal(aliceFeed.body[0].newsType, 'new_information');
+            assert.equal(aliceFeed.body[1].newsType, null);
             assert.equal(aliceFeed.body[0].summaryStandard, 'Standard newer');
             assert.deepEqual(
               aliceFeed.body.map(({ id, summary, topics }) => ({
@@ -466,6 +473,7 @@ test(
               [newer],
             );
             assert.equal(secondPage.nextCursor, null);
+            assert.equal(secondPage.events[0].newsType, 'new_information');
             assert.deepEqual((await feed('alice', other)).body, []);
             assert.deepEqual((await feed('alice', randomUUID())).body, []);
             assert.equal((await feed('alice', 'invalid')).status, 400);
@@ -974,6 +982,8 @@ test(
             summaryShort: 'Short',
             summaryStandard: 'Standard summary',
             eventTitle: 'Event',
+            occurredAt: null,
+            newsType: 'current_event',
             embedding: Array(1024).fill(1),
           });
           assert.deepEqual(
@@ -1066,6 +1076,8 @@ test(
               completeJson: async () => ({
                 short: 'Short',
                 standard: 'Standard',
+                occurredOn: null,
+                newsType: 'current_event',
               }),
             },
             database,

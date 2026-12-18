@@ -33,6 +33,7 @@ export type FeedEvent = {
   title: string;
   summaryShort: string | null;
   summaryStandard: string | null;
+  newsType: 'current_event' | 'new_information' | null;
   lastMaterialUpdateAt: string;
   readAt: string | null;
   topics: string[];

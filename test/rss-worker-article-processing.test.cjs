@@ -141,6 +141,8 @@ test('article cycle claims at most the configured concurrency and processes in p
         assert.equal(input.body, 'Article body');
         return {
           short: 'Event happens',
+          occurredAt: null,
+          newsType: 'current_event',
           standard: 'An event happened. It had an impact.',
         };
       },
@@ -357,6 +359,8 @@ test('embedding failure keeps the summary in the failed article', async () => {
       summarize: async () => ({
         short: 'Summary',
         standard: 'Generated summary.',
+        occurredAt: null,
+        newsType: 'current_event',
       }),
     },
     {
@@ -426,6 +430,8 @@ test('matched candidate is linked while null is treated as a new event', async (
     {
       summarize: async ({ title }) => ({
         short: title,
+        occurredAt: null,
+        newsType: 'current_event',
         standard: `Summary for ${title}.`,
       }),
     },
@@ -496,7 +502,12 @@ test('parallel articles recheck events after the preceding creation', async () =
       },
     },
     {
-      summarize: async () => ({ short: 'Created', standard: 'Created event.' }),
+      summarize: async () => ({
+        short: 'Created',
+        standard: 'Created event.',
+        occurredAt: null,
+        newsType: 'current_event',
+      }),
     },
     { model: 'embedding-model', embed: async () => Array(1024).fill(0) },
     { findNearest: async () => (eventExists ? [candidate] : []) },
@@ -505,5 +516,79 @@ test('parallel articles recheck events after the preceding creation', async () =
   await service.runOnce();
   assert.equal(creations, 1);
   assert.equal(links, 1);
+  await service.beforeApplicationShutdown();
+});
+
+test('retrospective articles retain summaries without creating events and new disclosures retain their type and date', async () => {
+  const skipped = [];
+  const completed = [];
+  const embedded = [];
+  const occurredAt = new Date('2026-10-01T00:00:00Z');
+  const service = new ArticleProcessingService(
+    new ConfigService(),
+    {
+      claim: async () => [article('a'), article('b')],
+      async finishWithoutText(value, status, reason, text, summaries) {
+        skipped.push({ id: value.id, status, reason, text, summaries });
+        return true;
+      },
+      async complete(value, output) {
+        completed.push({ id: value.id, ...output });
+        return { saved: true, eventId: 'new-event', eventCreated: true };
+      },
+    },
+    {
+      fetchArticle: async () => ({
+        articleTextPresent: true,
+        text: 'Article body',
+      }),
+    },
+    {
+      summarize: async ({ title }) =>
+        title === 'a'
+          ? {
+              short: 'Old event',
+              standard: 'An old event.',
+              occurredAt: new Date('2026-10-01'),
+              newsType: 'retrospective',
+            }
+          : {
+              short: 'Investigation reveals new facts',
+              standard:
+                'A new investigation reveals facts about an older event.',
+              occurredAt,
+              newsType: 'new_information',
+            },
+    },
+    {
+      embed: async (summary) => {
+        embedded.push(summary);
+        return Array(1024).fill(0);
+      },
+    },
+    { findNearest: async () => [] },
+    { match: async () => assert.fail('No candidates') },
+  );
+  await service.runOnce();
+  assert.deepEqual(skipped, [
+    {
+      id: 'a',
+      status: 'skipped',
+      reason: 'retrospective_without_recent_development',
+      text: 'Article body',
+      summaries: {
+        summaryShort: 'Old event',
+        summaryStandard: 'An old event.',
+      },
+    },
+  ]);
+  assert.deepEqual(embedded, [
+    'A new investigation reveals facts about an older event.',
+  ]);
+  assert.equal(completed.length, 1);
+  assert.equal(completed[0].id, 'b');
+  assert.equal(completed[0].eventTitle, 'b');
+  assert.equal(completed[0].newsType, 'new_information');
+  assert.equal(completed[0].occurredAt, occurredAt);
   await service.beforeApplicationShutdown();
 });

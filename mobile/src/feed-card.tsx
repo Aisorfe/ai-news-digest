@@ -35,6 +35,11 @@ export function EventCard({
               🔥
             </Text>
           )}
+          {event.newsType === 'new_information' && (
+            <Text style={[styles.tag, styles.newInformationTag]}>
+              Новые подробности
+            </Text>
+          )}
           {event.topics.map((topic) => {
             const score = event.topicScores?.[topic];
             return (
@@ -173,6 +178,7 @@ const styles = StyleSheet.create({
     lineHeight: 19.5,
     flexShrink: 1,
   },
+  newInformationTag: { color: '#fcd34d', backgroundColor: '#42351e' },
   hotMark: { fontSize: fontSizes.label },
   title: {
     color: '#f5f5f5',

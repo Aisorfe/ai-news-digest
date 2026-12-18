@@ -91,6 +91,11 @@ function EventCard({
             </span>
           )}
           {isNew && <span className="event-tag new-event-tag">Новое</span>}
+          {event.newsType === 'new_information' && (
+            <span className="event-tag new-information-tag">
+              Новые подробности
+            </span>
+          )}
           {event.topics.map((topic) => (
             <span className="event-tag" key={topic}>
               {topic}

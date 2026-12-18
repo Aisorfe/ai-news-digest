@@ -98,6 +98,12 @@ test(
           'utf8',
         ),
       );
+      await pool.query(
+        readFileSync(
+          path.join(__dirname, '../drizzle/0012_polite_hulk.sql'),
+          'utf8',
+        ),
+      );
       assert.deepEqual(
         (
           await pool.query(
@@ -137,6 +143,8 @@ test(
               extractedText: 'old',
               summaryStandard: 'Old summary',
               eventTitle: 'Old',
+              occurredAt: null,
+              newsType: 'current_event',
               summaryShort: 'Old summary.',
               embedding: Array(1024).fill(0),
             },
@@ -152,6 +160,8 @@ test(
             extractedText: 'new',
             summaryStandard: 'New summary',
             eventTitle: 'New',
+            occurredAt: null,
+            newsType: 'current_event',
             summaryShort: 'New summary.',
             embedding: Array(1024).fill(0),
           },
@@ -211,6 +221,8 @@ test(
           extractedText: 'text',
           summaryStandard: 'summary',
           eventTitle: 'Linked',
+          occurredAt: null,
+          newsType: 'current_event',
           summaryShort: 'summary',
           embedding: same,
         },
@@ -239,6 +251,8 @@ test(
         extractedText: 'new event text',
         summaryStandard: 'New occurrence happened. More supporting detail.',
         eventTitle: 'New event title',
+        occurredAt: new Date('2026-11-02T00:00:00Z'),
+        newsType: 'new_information',
         summaryShort: 'New occurrence happened.',
         embedding: same,
       });
@@ -254,6 +268,7 @@ test(
                     summary_standard,
                     summary_version,
                     occurred_at,
+                    news_type,
                     vector_dims(embedding) AS dimensions
              FROM events
              WHERE id=$1`,
@@ -268,7 +283,8 @@ test(
             summary_standard:
               'New occurrence happened. More supporting detail.',
             summary_version: 1,
-            occurred_at: null,
+            occurred_at: new Date('2026-11-02T00:00:00Z'),
+            news_type: 'new_information',
             dimensions: 1024,
           },
         ],

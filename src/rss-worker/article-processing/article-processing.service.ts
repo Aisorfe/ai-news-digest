@@ -167,19 +167,33 @@ export class ArticleProcessingService implements BeforeApplicationShutdown {
       if (this.abort.signal.aborted) return;
       if (result.articleTextPresent === true && result.text?.trim()) {
         extractedText = result.text;
-        const { short, standard } = await this.eventSummarizer.summarize({
-          title: article.title,
-          publishedAt: article.publishedAt,
-          body: result.text,
-        });
+        const { short, standard, occurredAt, newsType } =
+          await this.eventSummarizer.summarize({
+            title: article.title,
+            publishedAt: article.publishedAt,
+            body: result.text,
+          });
         this.logger.debug({
           event: 'article_event_summary',
           articleId: article.id,
           title: article.title,
           summary: standard,
           summaryShort: short,
+          occurredAt,
+          newsType,
         });
         summaries = { summaryStandard: standard, summaryShort: short };
+        if (newsType === 'retrospective') {
+          const saved = await this.repository.finishWithoutText(
+            article,
+            'skipped',
+            'retrospective_without_recent_development',
+            extractedText,
+            summaries,
+          );
+          this.logOutcome(article, saved, 'skipped', result);
+          return;
+        }
         const embedding = await this.summaryEmbedder.embed(standard);
         this.logger.debug({
           event: 'article_summary_embedding',
@@ -207,6 +221,8 @@ export class ArticleProcessingService implements BeforeApplicationShutdown {
               extractedText: result.text,
               ...summaries,
               eventTitle: article.title,
+              newsType,
+              occurredAt,
               embedding,
             },
             matchedEventId,

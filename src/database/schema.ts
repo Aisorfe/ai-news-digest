@@ -292,6 +292,8 @@ export const stories = pgTable(
   ],
 );
 
+export type EventNewsType = 'current_event' | 'new_information';
+
 export const events = pgTable(
   'events',
   {
@@ -306,6 +308,7 @@ export const events = pgTable(
     version: integer('version').notNull().default(1),
     summaryVersion: integer('summary_version'),
     occurredAt: timestamptz('occurred_at'),
+    newsType: text('news_type').$type<EventNewsType>(),
     firstSeenAt: timestamptz('first_seen_at').notNull().defaultNow(),
     lastMaterialUpdateAt: timestamptz('last_material_update_at')
       .notNull()
@@ -318,6 +321,10 @@ export const events = pgTable(
       foreignColumns: [stories.id],
     }).onDelete('set null'),
     check('events_facts_check', sql`jsonb_typeof(${t.facts}) = 'object'`),
+    check(
+      'events_news_type_check',
+      sql`${t.newsType} IN ('current_event', 'new_information')`,
+    ),
     check('events_version_check', sql`${t.version} > 0`),
     check(
       'events_summary_version_check',

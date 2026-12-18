@@ -85,6 +85,13 @@
       "when": 1797538984247,
       "tag": "0011_topic_min_article_score",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797589900622,
+      "tag": "0012_polite_hulk",
+      "breakpoints": true
     }
   ]
 }

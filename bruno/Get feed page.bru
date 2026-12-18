@@ -26,6 +26,13 @@ tests {
     }
   });
 
+  test("Feed events include news type", function () {
+    for (const event of res.body.events) {
+      expect(event).to.have.property("newsType");
+      expect([null, "current_event", "new_information"]).to.include(event.newsType);
+    }
+  });
+
   test("Topic scores refer to displayed topics", function () {
     for (const event of res.body.events) {
       expect(event.topicScores).to.be.an("object");

@@ -276,6 +276,11 @@ body {
   font-size: 12px;
 }
 
+.event-topics .event-tag.new-information-tag {
+  color: #fcd34d;
+  background: #42351e;
+}
+
 .event-card .event-title {
   display: block;
   margin: 0;

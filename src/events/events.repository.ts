@@ -378,6 +378,7 @@ export class EventsRepository {
           version: events.version,
           summaryVersion: events.summaryVersion,
           occurredAt: events.occurredAt,
+          newsType: events.newsType,
           firstSeenAt: events.firstSeenAt,
           lastMaterialUpdateAt: events.lastMaterialUpdateAt,
           topics: topicNames,

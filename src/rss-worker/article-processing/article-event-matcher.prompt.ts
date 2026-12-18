@@ -18,7 +18,9 @@ decisions, votes, attacks, transactions, data releases, and other developments.
 
 An article may provide new details, reactions, corrections, or follow-up
 reporting about an existing event and still match it, provided the main
-development is the same. Do not match a later development that merely resulted
+development is the same. Treat an independently newsworthy new disclosure or investigation finding about an
+older occurrence as its own development; match other reports of that disclosure,
+not reports of the original occurrence. Do not match a later development that merely resulted
 from, responded to, or is otherwise related to the candidate event.
 
 If exactly one candidate clearly represents the same event, return that

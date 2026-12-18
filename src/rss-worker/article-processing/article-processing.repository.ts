@@ -105,14 +105,18 @@ export class ArticleProcessingRepository {
           embedding,
           summary_short,
           summary_standard,
-          summary_version
+          summary_version,
+          occurred_at,
+          news_type
         )
         SELECT ${output.eventTitle},
                '{}'::jsonb,
                ${embedding}::vector,
                ${output.summaryShort},
                ${output.summaryStandard},
-               1
+               1,
+               ${output.occurredAt?.toISOString() ?? null}::timestamptz,
+               ${output.newsType}
         FROM completed
         WHERE ${matchedEventId}::uuid IS NULL
         RETURNING id

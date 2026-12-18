@@ -1,3 +1,5 @@
+import type { EventNewsType } from '../../database/schema';
+
 export interface ClaimedArticle extends Record<string, unknown> {
   id: string;
   canonicalUrl: string;
@@ -14,6 +16,8 @@ export interface ArticleSummaries {
 export interface ArticleProcessingResult extends ArticleSummaries {
   extractedText: string;
   eventTitle: string;
+  occurredAt: Date | null;
+  newsType: EventNewsType;
   embedding: number[];
 }
 

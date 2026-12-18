@@ -1,0 +1,2 @@
+ALTER TABLE "events" ADD COLUMN "news_type" text;--> statement-breakpoint
+ALTER TABLE "events" ADD CONSTRAINT "events_news_type_check" CHECK ("events"."news_type" IN ('current_event', 'new_information'));
