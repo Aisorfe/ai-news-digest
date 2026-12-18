@@ -161,6 +161,25 @@ export class ArticleProcessingService implements BeforeApplicationShutdown {
     let extractedText: string | undefined;
     let summaries: ArticleSummaries | undefined;
     try {
+      const cutoff =
+        Date.now() - this.settings.RSS_ARTICLE_MAX_AGE_HOURS * 60 * 60 * 1000;
+      if (article.publishedAt && article.publishedAt.getTime() < cutoff) {
+        const reason = 'publication_too_old';
+        const saved = await this.repository.finishWithoutText(
+          article,
+          'skipped',
+          reason,
+        );
+        this.logger.log({
+          event: 'article_processed',
+          articleId: article.id,
+          outcome: saved ? 'skipped' : 'stale_result_discarded',
+          reason,
+          publishedAt: article.publishedAt.toISOString(),
+          cutoff: new Date(cutoff).toISOString(),
+        });
+        return;
+      }
       const result = await this.resolver.fetchArticle(article.canonicalUrl, {
         browser: false,
       });

@@ -16,7 +16,7 @@ const article = (id) => ({
   id,
   canonicalUrl: `https://publisher.example/${id}`,
   title: id,
-  publishedAt: new Date('2026-11-30T20:00:00Z'),
+  publishedAt: new Date(),
   leaseToken: `2026-11-30 20:00:00.${id === 'a' ? '1' : '2'}+00`,
 });
 
@@ -38,6 +38,28 @@ test('repository normalizes raw PostgreSQL publication timestamp strings', async
   const [claimed] = await repository.claim(1, 300000);
   assert.ok(claimed.publishedAt instanceof Date);
   assert.equal(claimed.publishedAt.toISOString(), '2026-11-30T20:00:00.000Z');
+});
+
+test('article worker skips expired publications before fetching their text', async () => {
+  const expired = {
+    ...article('a'),
+    publishedAt: new Date(Date.now() - 3 * 60 * 60 * 1000),
+  };
+  const skipped = [];
+  const service = new ArticleProcessingService(
+    new ConfigService({ RSS_ARTICLE_MAX_AGE_HOURS: 2 }),
+    {
+      claim: async () => [expired],
+      async finishWithoutText(value, status, reason) {
+        skipped.push([value, status, reason]);
+        return true;
+      },
+    },
+    { fetchArticle: async () => assert.fail('Expired publication fetched') },
+  );
+  assert.equal(await service.runOnce(), true);
+  assert.deepEqual(skipped, [[expired, 'skipped', 'publication_too_old']]);
+  await service.beforeApplicationShutdown();
 });
 
 test(

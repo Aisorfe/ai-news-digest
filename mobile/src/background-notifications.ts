@@ -228,7 +228,7 @@ function startBackgroundNotifications(
       (await BackgroundTask.getStatusAsync()) !==
       BackgroundTask.BackgroundTaskStatus.Available
     )
-      return 'restricted' as const;
+      return 'ready' as const;
     if (active() && !(await TaskManager.isTaskRegisteredAsync(taskName))) {
       if (active())
         await BackgroundTask.registerTaskAsync(taskName, {
@@ -246,7 +246,7 @@ export function useBackgroundNotifications(
   sidebar: FeedSidebar | undefined,
   refresh: () => void,
 ) {
-  const notice = useRef<'permission' | 'restricted' | undefined>(undefined);
+  const notice = useRef<'permission' | undefined>(undefined);
 
   useEffect(() => {
     const received = Notifications.addNotificationReceivedListener(
@@ -305,12 +305,8 @@ export function useBackgroundNotifications(
         if (notice.current === result) return;
         notice.current = result;
         Alert.alert(
-          result === 'permission'
-            ? 'Уведомления отключены'
-            : 'Фоновое обновление недоступно',
-          result === 'permission'
-            ? 'Разрешите уведомления AI News Digest в настройках iPhone.'
-            : 'Проверьте разрешение на обновление контента в фоне.',
+          'Уведомления отключены',
+          'Разрешите уведомления AI News Digest в настройках iPhone.',
           [
             { text: 'Позже', style: 'cancel' },
             { text: 'Настройки', onPress: () => void Linking.openSettings() },
