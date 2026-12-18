@@ -515,7 +515,7 @@ test(
           const matcher = new TopicEventMatcher(settings, {
             async complete(request) {
               assert.equal(request.responseFormat, 'json_object');
-              assert.equal(request.reasoningEffort, 'low');
+              assert.equal(request.reasoningEffort, 'none');
               assert.equal(request.signal, signal);
               assert.deepEqual(JSON.parse(request.messages[1].content), {
                 event: { summary: 'Standard' },
@@ -848,7 +848,7 @@ test(
           const from = new Date();
           ranking.client = {
             complete: async ({ messages, reasoningEffort }) => {
-              assert.equal(reasoningEffort, 'low');
+              assert.equal(reasoningEffort, 'none');
               const [, topic, criteria, input] = messages[0].content.match(
                 /\nTopic: ([^\n]+)\nMatching criteria: (.+)\nHeadlines: (.+)$/,
               );

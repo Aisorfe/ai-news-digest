@@ -33,7 +33,7 @@ export class TopicEventMatcher {
         const completion = await this.client.complete({
           signal,
           temperature: 0,
-          reasoningEffort: 'low',
+          reasoningEffort: 'none',
           responseFormat: 'json_object',
           messages: [
             { role: 'system', content: TOPIC_EVENT_MATCHER_SYSTEM_PROMPT },

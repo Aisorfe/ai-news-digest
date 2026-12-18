@@ -148,7 +148,7 @@ export class RankingService implements BeforeApplicationShutdown {
               async (onCompletion) => {
                 const completion = await this.client.complete({
                   signal: this.abort.signal,
-                  reasoningEffort: 'low',
+                  reasoningEffort: 'none',
                   messages: [{ role: 'user', content: prompt }],
                 });
                 onCompletion(completion);
