@@ -172,6 +172,20 @@ export class ArticleProcessingRepository {
     `);
     return result.rows.length === 1;
   }
+
+  async expireStalePending(maxAgeHours: number): Promise<number> {
+    const result = await this.database.db.execute<{ id: string }>(sql`
+      UPDATE articles
+      SET processing_status = 'skipped',
+          last_error = 'publication_too_old',
+          updated_at = clock_timestamp()
+      WHERE processing_status = 'pending'
+        AND published_at IS NOT NULL
+        AND published_at < now() - (${maxAgeHours} * interval '1 hour')
+      RETURNING id
+    `);
+    return result.rows.length;
+  }
 }
 
 function databaseTimestamp(value: Date | string): Date {

@@ -4,6 +4,7 @@ import { NestFactory } from '@nestjs/core';
 import { RssWorkerModule } from './rss-worker/rss-worker.module';
 import { RssWorkerService } from './rss-worker/polling/rss-worker.service';
 import { ArticleProcessingService } from './rss-worker/article-processing/article-processing.service';
+import { ArticleCleanupService } from './rss-worker/article-processing/article-cleanup.service';
 import { TopicEventMatchingService } from './rss-worker/topic-event-matching/topic-event-matching.service';
 import { RankingService } from './rss-worker/ranking/ranking.service';
 import { RssWorkerLogger } from './rss-worker/rss-worker.logger';
@@ -29,6 +30,7 @@ async function bootstrap() {
       app.get(RssWorkerService).run(),
       app.get(RankingService).run(),
       app.get(ArticleProcessingService).run(),
+      app.get(ArticleCleanupService).run(),
       app.get(TopicEventMatchingService).run(),
     ]);
   } finally {

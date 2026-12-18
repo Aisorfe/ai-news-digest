@@ -308,3 +308,103 @@ test(
     }
   },
 );
+
+test(
+  'expireStalePending moves old pending articles to skipped without touching recent ones',
+  {
+    skip:
+      !process.env.TEST_DATABASE_URL &&
+      'Set TEST_DATABASE_URL to a test PostgreSQL database',
+  },
+  async (t) => {
+    const admin = new Pool({
+      connectionString: process.env.TEST_DATABASE_URL,
+      connectionTimeoutMillis: 3000,
+    });
+    const schema = `article_test_${randomUUID().replaceAll('-', '')}`;
+    let pool;
+    let created = false;
+    try {
+      try {
+        await admin.query('SELECT 1');
+      } catch (error) {
+        if (denied(error)) {
+          t.skip('Sandbox denies PostgreSQL connections');
+          return;
+        }
+        throw error;
+      }
+      await admin.query(`CREATE SCHEMA "${schema}"`);
+      created = true;
+      pool = new Pool({
+        connectionString: process.env.TEST_DATABASE_URL,
+        connectionTimeoutMillis: 3000,
+        max: 4,
+        options: `-c search_path=${schema},public`,
+      });
+      await pool.query(`
+        CREATE TABLE articles (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          canonical_url text NOT NULL UNIQUE,
+          title text NOT NULL,
+          publisher text,
+          published_at timestamptz,
+          extracted_text text,
+          llm_summary text,
+          structured_content jsonb,
+          processing_status text NOT NULL DEFAULT 'pending',
+          last_error text,
+          first_seen_at timestamptz NOT NULL DEFAULT now(),
+          updated_at timestamptz NOT NULL DEFAULT now()
+        )
+      `);
+      await pool.query(`
+        INSERT INTO articles(canonical_url,title,published_at,processing_status) VALUES
+          ('https://example/old-pending','old pending', now() - interval '48 hours', 'pending'),
+          ('https://example/old-null-date','old null date', NULL, 'pending'),
+          ('https://example/recent-pending','recent pending', now() - interval '1 hour', 'pending'),
+          ('https://example/old-processed','old processed', now() - interval '48 hours', 'processed'),
+          ('https://example/old-skipped','old skipped', now() - interval '48 hours', 'skipped')
+      `);
+      const repository = new ArticleProcessingRepository({ db: drizzle(pool) });
+      assert.equal(await repository.expireStalePending(24), 1);
+      const rows = await pool.query(
+        'SELECT canonical_url, processing_status, last_error FROM articles ORDER BY canonical_url',
+      );
+      assert.deepEqual(rows.rows, [
+        {
+          canonical_url: 'https://example/old-null-date',
+          processing_status: 'pending',
+          last_error: null,
+        },
+        {
+          canonical_url: 'https://example/old-pending',
+          processing_status: 'skipped',
+          last_error: 'publication_too_old',
+        },
+        {
+          canonical_url: 'https://example/old-processed',
+          processing_status: 'processed',
+          last_error: null,
+        },
+        {
+          canonical_url: 'https://example/old-skipped',
+          processing_status: 'skipped',
+          last_error: null,
+        },
+        {
+          canonical_url: 'https://example/recent-pending',
+          processing_status: 'pending',
+          last_error: null,
+        },
+      ]);
+    } finally {
+      await pool?.end().catch(() => undefined);
+      if (created)
+        await admin
+          .query(`DROP SCHEMA "${schema}" CASCADE`)
+          .catch(() => undefined);
+      await admin.end().catch(() => undefined);
+    }
+  },
+);

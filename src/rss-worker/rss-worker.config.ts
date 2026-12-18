@@ -61,6 +61,10 @@ export function readRssWorkerConfig(config: Record<string, unknown>) {
       300000,
       604800000,
     ),
+    RSS_ARTICLE_CLEANUP_INTERVAL_MS: integer(
+      'RSS_ARTICLE_CLEANUP_INTERVAL_MS',
+      3600000,
+    ),
   };
 }
 
@@ -96,6 +100,7 @@ export function rssWorkerSettings(config: {
         'ARTICLE_WORKER_CONCURRENCY',
         'ARTICLE_WORKER_CYCLE_MS',
         'ARTICLE_PROCESSING_LEASE_MS',
+        'RSS_ARTICLE_CLEANUP_INTERVAL_MS',
       ].map((key) => [key, config.get(key)]),
     ),
   );
