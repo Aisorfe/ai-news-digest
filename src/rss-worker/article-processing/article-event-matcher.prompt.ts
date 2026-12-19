@@ -23,9 +23,9 @@ older occurrence as its own development; match other reports of that disclosure,
 not reports of the original occurrence. Do not match a later development that merely resulted
 from, responded to, or is otherwise related to the candidate event.
 
-If exactly one candidate clearly represents the same event, return that
-candidate's id exactly as provided. If none match, the evidence is insufficient,
-or more than one candidate remains equally plausible, return null.
+Return the id of the best candidate that clearly describes the same event.
+If multiple candidates match equally well, choose the first in the provided order.
+Return null if no candidate clearly matches.
 
 Return only the event id or null. Do not return JSON, Markdown, quotes, or an
 explanation. Never invent or modify an id.`;

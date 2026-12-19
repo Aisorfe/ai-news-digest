@@ -10,7 +10,7 @@ Use the supplied freshnessWindowHours to distinguish recent developments from ol
 For new_information, lead both summaries with the new development and refer to the older event as dated context. For example, if a new investigation reveals casualties from a strike last month, summarize what the investigation revealed and when the strike happened; do not present the strike as a new attack. Treat the new disclosure itself as the main development in the summaries, while keeping the date of the underlying event in occurredOn.
 
 Return only a JSON object with four fields:
-- short: Describe the main development in a few words. Aim for 5 words maximum, but preserve essential context and attribution.
+- short: Write a concise, factual headline identifying the main actor and development. Preserve essential context, attribution, and uncertainty. Aim for 5–8 words.
 - standard: Describe the same development in 2–3 sentences. Include the key details that explain what happened, relevant dates, and material uncertainty. Use facts supported by the article.
 - occurredOn: The calendar date when the actual underlying event took place, in YYYY-MM-DD format, or null if its exact day cannot be established. For new_information and retrospective, use the date of the original event, even if it is much older than publicationTimestamp. Never use the date of an investigation or report about an older event as its occurrence date. For example, an investigation published December 18 about a strike on November 2 has occurredOn November 2.
 - newsType: One of current_event, new_information, retrospective.`;
