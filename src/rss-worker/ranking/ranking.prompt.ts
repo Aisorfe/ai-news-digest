@@ -20,6 +20,10 @@ Use the significance array as independent, non-exhaustive indicators of developm
 
 5. Ignore clickbait, emotional language, the prominence of the speaker, and words like “historic” or “revolutionary.” If the headline does not specify a concrete change, do not infer one.
 
+Topic relevance alone does not establish significance. Routine coverage, previews, live blogs, tutorials, and recaps without a concrete new development score at most 3.
+
+Apply score caps regardless of topic relevance or significance indicators.
+
 Scale
 
 1 — Off-topic or no substantive news.
