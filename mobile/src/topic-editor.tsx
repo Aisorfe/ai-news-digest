@@ -21,18 +21,14 @@ const options = [
   {
     score: 1,
     title: 'Все события',
-    description: 'Всё, что относится к теме.',
   },
   {
     score: 5,
     title: 'Только значимые',
-    description: 'События с заметными последствиями для темы.',
   },
   {
     score: 8,
     title: 'Только ключевые',
-    description:
-      'События, которые меняют положение дел во всей теме или надолго определяют её развитие.',
   },
 ] as const;
 
@@ -180,7 +176,7 @@ export function TopicEditor(props: TopicEditorProps) {
                   accessibilityLabel="Что отслеживать?"
                   editable={!busy}
                   keyboardAppearance="dark"
-                  multiline
+                  multiline={false}
                   value={text}
                   onChangeText={(value) => {
                     setText(value);
@@ -192,7 +188,7 @@ export function TopicEditor(props: TopicEditorProps) {
             )}
             <Text style={styles.topic}>Какие события показывать?</Text>
             <View accessibilityRole="radiogroup" style={styles.options}>
-              {options.map(({ score, title, description }) => {
+              {options.map(({ score, title }) => {
                 const checked = score === (selected ?? currentOption.score);
                 return (
                   <Pressable
@@ -211,10 +207,9 @@ export function TopicEditor(props: TopicEditorProps) {
                     >
                       {checked && <View style={styles.radioDot} />}
                     </View>
-                    <View style={styles.optionText}>
-                      <Text style={styles.topic}>{title}</Text>
-                      <Text style={styles.label}>{description}</Text>
-                    </View>
+                    <Text style={[styles.topic, styles.optionText]}>
+                      {title}
+                    </Text>
                   </Pressable>
                 );
               })}
@@ -317,16 +312,8 @@ const styles = StyleSheet.create({
     fontFamily: fonts.medium,
     fontSize: fontSizes.body,
   },
-  label: {
-    color: '#c4c4c4',
-    fontFamily: fonts.regular,
-    fontSize: fontSizes.label,
-  },
   input: {
-    minHeight: 72,
-    maxHeight: 160,
     padding: 12,
-    textAlignVertical: 'top',
     color: '#f5f5f5',
     backgroundColor: '#181818',
     borderWidth: 1,
@@ -345,7 +332,7 @@ const styles = StyleSheet.create({
   notificationLabel: { flex: 1 },
   option: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
+    alignItems: 'center',
     gap: 10,
     padding: 12,
     backgroundColor: '#181818',
@@ -354,11 +341,10 @@ const styles = StyleSheet.create({
     borderRadius: 7,
   },
   selectedOption: { borderColor: '#22c55e' },
-  optionText: { flex: 1, gap: 4 },
+  optionText: { flex: 1 },
   radio: {
     width: 18,
     height: 18,
-    marginTop: 1,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,

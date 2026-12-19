@@ -99,6 +99,13 @@
       "when": 1797681875248,
       "tag": "0013_left_captain_britain",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1797683776684,
+      "tag": "0014_strong_hellcat",
+      "breakpoints": true
     }
   ]
 }

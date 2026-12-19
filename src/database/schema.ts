@@ -70,9 +70,7 @@ export const topics = pgTable(
     generationToken: uuid('generation_token'),
     criteriaVersion: integer('criteria_version').notNull().default(1),
     lastArticleRankingAt: timestamptz('last_article_ranking_at'),
-    nextArticleRankingAt: timestamptz('next_article_ranking_at')
-      .notNull()
-      .defaultNow(),
+    rankingRetryAt: timestamptz('ranking_retry_at'),
     embedding: vector('embedding'),
     createdAt: timestamptz('created_at').notNull().defaultNow(),
     updatedAt: timestamptz('updated_at').notNull().defaultNow(),

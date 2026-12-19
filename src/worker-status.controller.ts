@@ -135,7 +135,7 @@ export class WorkerStatusController {
             topicId: topics.id,
             topic: topics.topicText,
             lastRankedAt: topics.lastArticleRankingAt,
-            nextRankingAt: topics.nextArticleRankingAt,
+            rankingRetryAt: topics.rankingRetryAt,
           })
           .from(users)
           .innerJoin(userTopics, eq(userTopics.userId, users.id))
@@ -175,9 +175,9 @@ export class WorkerStatusController {
       },
       ranking: {
         enabled: rankingEnabled,
-        topics: rankingTopics.map(({ nextRankingAt, ...topic }) => ({
+        topics: rankingTopics.map(({ rankingRetryAt, ...topic }) => ({
           ...topic,
-          nextRankingAt: rankingEnabled ? nextRankingAt : null,
+          rankingRetryAt: rankingEnabled ? rankingRetryAt : null,
         })),
       },
       ...(llmUsage && { llmUsage }),

@@ -37,7 +37,7 @@ export function EventCard({
           )}
           {event.newsType === 'new_information' && (
             <Text style={[styles.tag, styles.newInformationTag]}>
-              Новые подробности
+              Развитие событий
             </Text>
           )}
           {event.topics.map((topic) => {

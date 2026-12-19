@@ -6,8 +6,10 @@ import {
   exists,
   gte,
   isNotNull,
+  isNull,
   lte,
   notExists,
+  or,
   sql,
 } from 'drizzle-orm';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -110,7 +112,10 @@ export class RankingService implements BeforeApplicationShutdown {
           .where(
             and(
               eq(topics.generationStatus, 'ready'),
-              lte(topics.nextArticleRankingAt, sql`now()`),
+              or(
+                isNull(topics.rankingRetryAt),
+                lte(topics.rankingRetryAt, sql`now()`),
+              ),
               exists(candidatesFor(topics.id)),
               exists(
                 tx
@@ -120,7 +125,10 @@ export class RankingService implements BeforeApplicationShutdown {
               ),
             ),
           )
-          .orderBy(topics.nextArticleRankingAt, topics.id)
+          .orderBy(
+            sql`coalesce(${topics.rankingRetryAt}, ${topics.lastArticleRankingAt}, ${topics.createdAt})`,
+            topics.id,
+          )
           .limit(1)
           .for('no key update', { skipLocked: true });
         if (!topic) return false;
@@ -190,15 +198,10 @@ export class RankingService implements BeforeApplicationShutdown {
           }
         }
 
-        // A successful batch leaves the topic immediately eligible for new RSS results.
-        // On failure, keep the retry delay even when another RSS batch arrives.
-        const interval =
-          outcome === 'failed'
-            ? Math.min(
-                this.settings.RSS_ARTICLE_RANKING_INTERVAL_MS,
-                this.settings.RSS_RETRY_BASE_MS,
-              )
-            : 0;
+        const retryDelay = Math.min(
+          this.settings.RSS_ARTICLE_RANKING_INTERVAL_MS,
+          this.settings.RSS_RETRY_BASE_MS,
+        );
         await tx
           .update(topics)
           .set({
@@ -206,7 +209,10 @@ export class RankingService implements BeforeApplicationShutdown {
               outcome === 'success' && newCount > 0
                 ? sql`statement_timestamp()`
                 : undefined,
-            nextArticleRankingAt: sql`statement_timestamp() + (${interval} * interval '1 millisecond')`,
+            rankingRetryAt:
+              outcome === 'failed'
+                ? sql`statement_timestamp() + (${retryDelay} * interval '1 millisecond')`
+                : null,
           })
           .where(eq(topics.id, topic.id));
         return {

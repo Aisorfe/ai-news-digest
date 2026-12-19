@@ -220,6 +220,7 @@ test(
         '0011_topic_min_article_score.sql',
         '0012_polite_hulk.sql',
         '0013_left_captain_britain.sql',
+        '0014_strong_hellcat.sql',
       ]) {
         await pool.query(
           readFileSync(
@@ -1224,20 +1225,21 @@ test(
           );
           const [firstTopic] = firstRanking.topics;
           assert.ok(firstTopic.lastRankedAt instanceof Date);
-          assert.equal(
-            firstTopic.nextRankingAt.getTime(),
-            firstTopic.lastRankedAt.getTime(),
-          );
+          assert.equal(firstTopic.rankingRetryAt, null);
           const [secondTopic] = (await status.status(secondUser)).ranking
             .topics;
           assert.equal(secondTopic.lastRankedAt, null);
-          assert.ok(secondTopic.nextRankingAt instanceof Date);
+          assert.ok(secondTopic.rankingRetryAt instanceof Date);
+          assert.ok(secondTopic.rankingRetryAt.getTime() > Date.now());
 
           rejectSecondResponse = false;
           await topicsRepository.updateSettings(secondUser, second, {
             minArticleScore: 7,
           });
-          await pool.query('UPDATE topics SET next_article_ranking_at = now()');
+          await pool.query(
+            'UPDATE topics SET ranking_retry_at = now() WHERE id = $1',
+            [second],
+          );
           assert.equal(await ranking.rankNextTopic(), true);
           assert.equal(await ranking.rankNextTopic(), false);
           assert.deepEqual(
@@ -1259,7 +1261,6 @@ test(
             2,
           );
 
-          await pool.query('UPDATE topics SET next_article_ranking_at = now()');
           assert.deepEqual(
             await Promise.all([
               ranking.rankNextTopic(),
@@ -1268,6 +1269,10 @@ test(
             [false, false],
           );
           assert.equal(requests.length, 3);
+          assert.equal(
+            (await status.status(secondUser)).ranking.topics[0].rankingRetryAt,
+            null,
+          );
           const summarizer = new ArticleEventSummarizer(
             new ConfigService({ ROUTERAI_API_KEY: 'test' }),
             {
@@ -1339,7 +1344,7 @@ test(
           const disabledRanking = (await disabledStatus.status(firstUser))
             .ranking;
           assert.equal(disabledRanking.enabled, false);
-          assert.equal(disabledRanking.topics[0].nextRankingAt, null);
+          assert.equal(disabledRanking.topics[0].rankingRetryAt, null);
           assert.deepEqual(
             disabledRanking.topics[0].lastRankedAt,
             firstTopic.lastRankedAt,

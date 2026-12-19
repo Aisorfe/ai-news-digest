@@ -241,7 +241,7 @@ export class TopicsRepository {
           generationStatus: 'ready',
           generationToken: null,
           updatedAt: sql`now()`,
-          nextArticleRankingAt: sql`now()`,
+          rankingRetryAt: null,
         })
         .where(
           and(
