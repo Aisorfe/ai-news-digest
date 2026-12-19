@@ -95,7 +95,13 @@ test(
         res.writeHead(500).end('Article text must not be downloaded');
         return;
       }
-      const query = url.searchParams.get('q');
+      const search = url.searchParams.get('q');
+      const suffix = ' when:24h';
+      if (!search?.endsWith(suffix)) {
+        res.writeHead(400).end('Expected a 24-hour search window');
+        return;
+      }
+      const query = search.slice(0, -suffix.length);
       calls.set(query, (calls.get(query) || 0) + 1);
       if (query === 'limited') {
         res.writeHead(429, { 'Retry-After': '2' }).end('Rate limited');
