@@ -494,14 +494,14 @@ test(
             const filtered = await feed('alice', normal);
             assert.equal(filtered.status, 200);
             assert.deepEqual(filtered.body, [aliceFeed.body[1]]);
-            // An older event can match one topic later than a newer event.
+            // Matching an additional topic must not move an older event up the feed.
             await pool.query(
               "UPDATE topic_events SET matched_at = CASE WHEN event_id = $1 AND topic_id = $3 THEN '2026-01-03T00:00:00Z'::timestamptz WHEN event_id = $2 THEN '2026-01-02T00:00:00Z'::timestamptz ELSE '2026-01-01T00:00:00Z'::timestamptz END",
               [older, newer, normal],
             );
             assert.deepEqual(
               (await feed('alice')).body.map(({ id }) => id),
-              [older, newer],
+              [newer, older],
             );
             assert.deepEqual(
               (await feed('alice', critical)).body.map(({ id }) => id),
@@ -523,16 +523,16 @@ test(
             const firstPage = await page();
             assert.deepEqual(
               firstPage.events.map(({ id }) => id),
-              [older],
+              [newer],
             );
             assert.ok(firstPage.nextCursor);
             const secondPage = await page(firstPage.nextCursor);
             assert.deepEqual(
               secondPage.events.map(({ id }) => id),
-              [newer],
+              [older],
             );
             assert.equal(secondPage.nextCursor, null);
-            assert.equal(secondPage.events[0].newsType, 'new_information');
+            assert.equal(firstPage.events[0].newsType, 'new_information');
             assert.deepEqual((await feed('alice', other)).body, []);
             assert.deepEqual((await feed('alice', randomUUID())).body, []);
             assert.equal((await feed('alice', 'invalid')).status, 400);
@@ -567,6 +567,18 @@ test(
               (await feed('alice', critical, 'articleCount')).body.map(
                 ({ id }) => id,
               ),
+              [older, newer],
+            );
+            await pool.query(
+              "UPDATE events SET version=2, summary_version=2, last_material_update_at='2026-01-04T00:00:00Z' WHERE id=$1",
+              [older],
+            );
+            await pool.query(
+              "INSERT INTO topic_events(topic_id,criteria_version,event_id,event_version,is_match,matched_at) VALUES ($1,1,$2,2,true,'2026-01-04T00:00:00Z')",
+              [normal, older],
+            );
+            assert.deepEqual(
+              (await feed('alice')).body.map(({ id }) => id),
               [older, newer],
             );
             await pool.query(

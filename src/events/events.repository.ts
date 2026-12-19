@@ -140,7 +140,7 @@ export class EventsRepository {
       };
     }
 
-    const appeared = sql`(SELECT extract(epoch from max(matched_at))
+    const appeared = sql`(SELECT extract(epoch from min(matched_at))
       FROM ${this.matchingTopics(user.id, topicId, 'matchedAt')} AS matching)`;
     let nextCursor: string | null = null;
     let pageIds: string[] | undefined;
