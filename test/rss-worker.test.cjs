@@ -164,7 +164,10 @@ test('RSS adapter builds locale/query, deduplicates originals and never fetches 
   const result = await adapter.poll(query());
   assert.equal(requests.length, 1);
   const requested = new URL(requests[0]);
-  assert.equal(requested.searchParams.get('q'), query().queryText);
+  assert.equal(
+    requested.searchParams.get('q'),
+    `${query().queryText} when:24h`,
+  );
   assert.equal(requested.searchParams.get('hl'), 'en-US');
   assert.equal(result.returned, 4);
   assert.equal(result.filteredByDate, 0);

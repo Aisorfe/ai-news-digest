@@ -124,7 +124,8 @@ export class GoogleNewsRssAdapter {
   async poll(query: DueSearchQuery): Promise<RssPollResult> {
     await this.linkCache.deleteExpired();
     const locale = googleNewsLocale(query.sourceParams);
-    const standard = new URL(buildGoogleNewsFeedUrl(query.queryText, locale));
+    const searchText = `${query.queryText} when:${this.settings.RSS_ARTICLE_MAX_AGE_HOURS}h`;
+    const standard = new URL(buildGoogleNewsFeedUrl(searchText, locale));
     const feedUrl = new URL(this.settings.GOOGLE_NEWS_RSS_URL);
     standard.searchParams.forEach((value, key) =>
       feedUrl.searchParams.set(key, value),
