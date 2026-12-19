@@ -48,6 +48,7 @@ export class TopicEventRepository {
       .innerJoin(topics, eq(topics.id, topicSearchQueries.topicId))
       .where(
         and(
+          eq(topics.generationStatus, 'ready'),
           eq(events.summaryVersion, events.version),
           sql`btrim(${events.summaryStandard}) <> ''`,
           rankingEnabled

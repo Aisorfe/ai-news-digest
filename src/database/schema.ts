@@ -58,6 +58,16 @@ export const topics = pgTable(
     matchCriteria: jsonb('match_criteria')
       .$type<Record<string, unknown>>()
       .notNull(),
+    generationStatus: text('generation_status', {
+      enum: ['pending', 'processing', 'ready', 'failed'],
+    })
+      .notNull()
+      .default('ready'),
+    generationAttempts: integer('generation_attempts').notNull().default(0),
+    generationAvailableAt: timestamptz('generation_available_at')
+      .notNull()
+      .defaultNow(),
+    generationToken: uuid('generation_token'),
     criteriaVersion: integer('criteria_version').notNull().default(1),
     lastArticleRankingAt: timestamptz('last_article_ranking_at'),
     nextArticleRankingAt: timestamptz('next_article_ranking_at')
@@ -76,6 +86,13 @@ export const topics = pgTable(
     check(
       'topics_match_criteria_check',
       sql`jsonb_typeof(${t.matchCriteria}) = 'object'`,
+    ),
+    index('topics_generation_queue_idx')
+      .on(t.generationAvailableAt)
+      .where(sql`${t.generationStatus} IN ('pending', 'processing')`),
+    check(
+      'topics_generation_status_check',
+      sql`${t.generationStatus} IN ('pending', 'processing', 'ready', 'failed')`,
     ),
     check('topics_criteria_version_check', sql`${t.criteriaVersion} > 0`),
   ],

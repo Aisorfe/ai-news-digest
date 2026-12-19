@@ -219,6 +219,7 @@ test(
         '0010_article_ranking_scores.sql',
         '0011_topic_min_article_score.sql',
         '0012_polite_hulk.sql',
+        '0013_left_captain_britain.sql',
       ]) {
         await pool.query(
           readFileSync(
@@ -905,6 +906,29 @@ test(
           assert.equal(calls.size, 1);
           assert.deepEqual(await counts(), { articles: 0, links: 0 });
           await restarted.beforeApplicationShutdown();
+          const status = new WorkerStatusController(
+            { db: drizzle(pool) },
+            new ConfigService(),
+          );
+          const readRssStatus = async () =>
+            (await status.status({ iss: 'test', sub: 'diagnostics' })).rss;
+          const paused = await readRssStatus();
+          const google = paused.find((row) => row.source === 'google_news_rss');
+          assert.equal(google.rateLimited, true);
+          assert.equal(google.pausedUntil, failed.next_poll_at.toISOString());
+          assert.equal(
+            paused.find((row) => row.source === 'another_source').rateLimited,
+            false,
+          );
+          await pool.query(
+            "UPDATE search_queries SET next_poll_at = now() - interval '1 second' WHERE id = $1",
+            [limited],
+          );
+          const expired = (await readRssStatus()).find(
+            (row) => row.source === 'google_news_rss',
+          );
+          assert.equal(expired.rateLimited, false);
+          assert.equal(expired.pausedUntil, null);
         },
       );
 
@@ -932,6 +956,88 @@ test(
           assert.ok(row.next_poll_at.getTime() >= before + 50);
           assert.deepEqual(await counts(), { articles: 0, links: 0 });
           await worker.beforeApplicationShutdown();
+        },
+      );
+
+      await t.test(
+        'RSS batches are ranked as soon as they arrive, including during an active ranking',
+        async () => {
+          await reset();
+          const topic = await addTopic('streaming');
+          const firstQuery = await addQuery('first-batch');
+          const secondQuery = await addQuery('second-batch');
+          await link(firstQuery, topic);
+          await link(secondQuery, topic);
+          const ranking = new RankingService(
+            new ConfigService({ ROUTERAI_API_KEY: 'test' }),
+            { db: drizzle(pool) },
+          );
+          const queries = await repository.findDue(10, ['google_news_rss']);
+          const save = (id, title) =>
+            repository.saveSuccess(
+              queries.find((query) => query.id === id),
+              {
+                articles: [
+                  {
+                    canonicalUrl: 'https://example/' + title,
+                    title,
+                    publishedAt: new Date(Date.now() - 1000),
+                    publisher: 'Publisher',
+                  },
+                ],
+                httpStatus: 200,
+              },
+              3600000,
+            );
+          const batches = [];
+          let release;
+          let started;
+          const entered = new Promise((resolve) => {
+            started = resolve;
+          });
+          ranking.client = {
+            complete: async ({ messages }) => {
+              const headlines = JSON.parse(
+                messages[0].content.match(/Headlines: (.+)$/)[1],
+              );
+              batches.push(headlines.map((item) => item.title));
+              if (batches.length === 1) {
+                started();
+                await new Promise((resolve) => {
+                  release = resolve;
+                });
+              }
+              return {
+                content: JSON.stringify(
+                  headlines.map(({ id }) => ({ id, score: 8 })),
+                ),
+              };
+            },
+          };
+          assert.equal(await ranking.rankNextTopic(), false);
+          await save(firstQuery, 'first');
+          const running = ranking.rankNextTopic();
+          try {
+            await entered;
+            // RSS commits while ranking holds the topic lock and waits for the LLM.
+            await save(secondQuery, 'second');
+            assert.equal(await ranking.rankNextTopic(), false);
+          } finally {
+            release?.();
+            await running;
+          }
+          assert.equal(await ranking.rankNextTopic(), true);
+          assert.equal(await ranking.rankNextTopic(), false);
+          assert.deepEqual(batches, [['first'], ['second']]);
+          assert.equal(
+            (
+              await pool.query(
+                'SELECT count(*)::int AS count FROM topic_article_rankings WHERE topic_id = $1 AND selected',
+                [topic],
+              )
+            ).rows[0].count,
+            2,
+          );
         },
       );
 
@@ -1037,6 +1143,7 @@ test(
             'first',
             'second',
           ]);
+          assert.equal(await ranking.rankNextTopic(), false);
           for (const request of requests) {
             assert.deepEqual(
               request.matchCriteria,
@@ -1117,7 +1224,10 @@ test(
           );
           const [firstTopic] = firstRanking.topics;
           assert.ok(firstTopic.lastRankedAt instanceof Date);
-          assert.ok(firstTopic.nextRankingAt > firstTopic.lastRankedAt);
+          assert.equal(
+            firstTopic.nextRankingAt.getTime(),
+            firstTopic.lastRankedAt.getTime(),
+          );
           const [secondTopic] = (await status.status(secondUser)).ranking
             .topics;
           assert.equal(secondTopic.lastRankedAt, null);
@@ -1129,7 +1239,7 @@ test(
           });
           await pool.query('UPDATE topics SET next_article_ranking_at = now()');
           assert.equal(await ranking.rankNextTopic(), true);
-          assert.equal(await ranking.rankNextTopic(), true);
+          assert.equal(await ranking.rankNextTopic(), false);
           assert.deepEqual(
             requests.slice(2).map(({ topic }) => topic),
             ['second'],
@@ -1155,7 +1265,7 @@ test(
               ranking.rankNextTopic(),
               ranking.rankNextTopic(),
             ]),
-            [true, true],
+            [false, false],
           );
           assert.equal(requests.length, 3);
           const summarizer = new ArticleEventSummarizer(

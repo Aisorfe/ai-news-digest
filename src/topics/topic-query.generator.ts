@@ -4,7 +4,7 @@ import {
 } from '@nestjs/common';
 
 export abstract class TopicQueryGenerator {
-  abstract generate(text: string): Promise<unknown>;
+  abstract generate(text: string, signal?: AbortSignal): Promise<unknown>;
 }
 
 export const MOCK_TOPIC_TEXT = 'Crime news in Utah';

@@ -1,3 +1,4 @@
+import { TopicGenerationModule } from '../topics/topic-generation.module';
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { ArticleProcessingModule } from './article-processing/article-processing.module';
@@ -12,6 +13,7 @@ import { TopicEventMatchingModule } from './topic-event-matching/topic-event-mat
       isGlobal: true,
       validate: validateRssWorkerEnvironment,
     }),
+    TopicGenerationModule,
     RssPollingModule,
     RankingModule,
     ArticleProcessingModule,

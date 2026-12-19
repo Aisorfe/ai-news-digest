@@ -175,28 +175,11 @@ test('timeout aborts the provider request and returns 504', async (t) => {
   assert.equal(aborted, true);
 });
 
-test('RouterAI output passes through HTTP domain validation before persistence', async (t) => {
-  let writes = 0;
-  let providerCalls = 0;
-  let result = {};
-  let timeout = false;
-  t.mock.method(globalThis, 'fetch', async (_url, options) => {
-    providerCalls++;
-    if (timeout) {
-      await new Promise((resolve) => {
-        const timer = setTimeout(resolve, 100);
-        options.signal.addEventListener(
-          'abort',
-          () => {
-            clearTimeout(timer);
-            resolve();
-          },
-          { once: true },
-        );
-      });
-      throw options.signal.reason;
-    }
-    return completion(result);
+test('HTTP creates a pending topic without calling RouterAI', async (t) => {
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    calls++;
+    throw new Error('Provider unavailable');
   });
   const repository = {
     async findUser() {
@@ -205,12 +188,15 @@ test('RouterAI output passes through HTTP domain validation before persistence',
     async findExisting() {
       return undefined;
     },
-    async create(_userId, text, plan) {
-      writes++;
-      assert.equal(plan.queries.length, 5);
+    async create(_userId, text) {
       return {
         created: true,
-        topic: { id: 'new-topic', text, createdAt: new Date('2026-01-01') },
+        topic: {
+          id: 'new-topic',
+          text,
+          generationStatus: 'pending',
+          createdAt: new Date('2026-01-01'),
+        },
       };
     },
   };
@@ -219,26 +205,14 @@ test('RouterAI output passes through HTTP domain validation before persistence',
     generator({ ROUTERAI_TIMEOUT_MS: 20 }),
   );
   t.after(() => app.close());
-  const send = () =>
-    request(
-      app,
-      'POST',
-      '/users/me/topics',
-      { text: 'Crime news in Utah' },
-      { authorization: 'Bearer local-alice' },
-    );
-  assert.equal((await send()).status, 502);
-  assert.equal(writes, 0);
-  result = structuredClone(MOCK_TOPIC_PLAN);
-  result.queries[2].text = 'UTAH CRIME NEWS';
-  assert.equal((await send()).status, 502);
-  assert.equal(writes, 0);
-  result = MOCK_TOPIC_PLAN;
-  const response = await send();
+  const response = await request(
+    app,
+    'POST',
+    '/users/me/topics',
+    { text: 'Crime news in Utah' },
+    { authorization: 'Bearer local-alice' },
+  );
   assert.equal(response.status, 201);
-  assert.equal(writes, 1);
-  timeout = true;
-  assert.equal((await send()).status, 504);
-  assert.equal(writes, 1);
-  assert.equal(providerCalls, 4);
+  assert.equal(response.body.generationStatus, 'pending');
+  assert.equal(calls, 0);
 });

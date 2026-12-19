@@ -1,12 +1,9 @@
 import {
-  BadGatewayException,
-  GatewayTimeoutException,
   HttpException,
   Injectable,
   Logger,
   NotFoundException,
   ServiceUnavailableException,
-  UnprocessableEntityException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { validateIdentity } from '../auth/auth';
@@ -16,8 +13,6 @@ import {
   type CreateTopicDto,
   type TopicSettings,
 } from './create-topic.dto';
-import { validateTopicPlan } from './topic-plan';
-import { TopicQueryGenerator } from './topic-query.generator';
 import { TopicsRepository } from './topics.repository';
 import { validateTopicsConfig } from './topics.config';
 import type { TopicResponse } from './topics.types';
@@ -25,11 +20,9 @@ import type { TopicResponse } from './topics.types';
 @Injectable()
 export class TopicsService {
   private readonly logger = new Logger(TopicsService.name);
-  private readonly source: string;
-  private readonly sourceParams: Record<string, unknown>;
+  private readonly mode: string;
   constructor(
     private readonly repository: TopicsRepository,
-    private readonly generator: TopicQueryGenerator,
     config: ConfigService,
   ) {
     const settings = validateTopicsConfig({
@@ -41,8 +34,7 @@ export class TopicsService {
       ROUTERAI_MODEL: config.get('ROUTERAI_MODEL'),
       ROUTERAI_TIMEOUT_MS: config.get('ROUTERAI_TIMEOUT_MS'),
     });
-    this.source = settings.SEARCH_SOURCE;
-    this.sourceParams = settings.SEARCH_SOURCE_PARAMS;
+    this.mode = settings.TOPIC_GENERATOR_MODE;
   }
 
   async list(identity: AuthenticatedUser): Promise<TopicResponse[]> {
@@ -80,30 +72,26 @@ export class TopicsService {
     const existing = await this.repository.findExisting(user.id, text);
     if (existing) return this.response(existing, false);
 
-    let raw: unknown;
-    try {
-      raw = await this.generator.generate(text);
-    } catch (error) {
-      if (
-        error instanceof ServiceUnavailableException ||
-        error instanceof UnprocessableEntityException ||
-        error instanceof BadGatewayException ||
-        error instanceof GatewayTimeoutException
-      )
-        throw error;
-      throw new BadGatewayException('Topic query generation failed');
-    }
-    const plan = validateTopicPlan(raw);
+    if (this.mode === 'disabled')
+      throw new ServiceUnavailableException(
+        'Topic query generator is not configured',
+      );
     const result = await this.repository.create(
       user.id,
       text,
-      plan,
-      this.source,
-      this.sourceParams,
       minArticleScore,
       notificationsEnabled,
     );
     return this.response(result.topic, result.created);
+  }
+
+  async retry(identity: AuthenticatedUser, topicId: string) {
+    const topic = await this.repository.retry(
+      validateIdentity(identity),
+      topicId,
+    );
+    if (!topic) throw new NotFoundException('Topic not found');
+    return this.topicResponse(topic);
   }
 
   async createBatch(identity: AuthenticatedUser, topics: CreateTopicDto[]) {

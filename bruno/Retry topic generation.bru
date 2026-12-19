@@ -1,0 +1,21 @@
+meta {
+  name: Retry topic generation
+  type: http
+  seq: 25
+}
+
+post {
+  url: {{baseUrl}}/users/me/topics/{{topicId}}/retry
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+tests {
+  test("Retry returns the topic", function() {
+    expect(res.getStatus()).to.equal(200);
+    expect(["pending", "processing", "ready", "failed"]).to.include(res.getBody().generationStatus);
+  });
+}

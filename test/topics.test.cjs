@@ -41,18 +41,16 @@ function repositoryDouble() {
     async create(
       userId,
       text,
-      plan,
-      source,
-      params,
       minArticleScore = 6,
       notificationsEnabled = false,
     ) {
-      calls.push({ userId, text, plan, source, params });
+      calls.push({ userId, text });
       const topic = {
         id: randomUUID(),
         text,
         minArticleScore,
         notificationsEnabled,
+        generationStatus: 'pending',
         createdAt: new Date('2026-01-01T00:00:00Z'),
       };
       rows.set(JSON.stringify([userId, text]), topic);
@@ -195,6 +193,7 @@ test('HTTP creates trimmed topic with 201, repeats with 200, and scopes it to au
       'createdAt',
       'minArticleScore',
       'notificationsEnabled',
+      'generationStatus',
     ].sort(),
   );
   assert.equal(created.body.text, MOCK_TOPIC_TEXT);
@@ -208,7 +207,7 @@ test('HTTP creates trimmed topic with 201, repeats with 200, and scopes it to au
   );
   assert.equal(again.status, 200);
   assert.deepEqual(again.body, created.body);
-  assert.equal(generations, 1);
+  assert.equal(generations, 0);
   const other = await request(
     app,
     'POST',
@@ -223,8 +222,7 @@ test('HTTP creates trimmed topic with 201, repeats with 200, and scopes it to au
   const saved = repository.calls.filter((c) => typeof c === 'object');
   assert.equal(saved[0].userId, repository.profiles.get('alice'));
   assert.equal(saved[1].userId, repository.profiles.get('bob'));
-  assert.equal(saved[0].source, 'google_news_rss');
-  assert.deepEqual(saved[0].params, {});
+  assert.equal(created.body.generationStatus, 'pending');
 });
 
 test('HTTP requires auth, existing profile and valid DTO before generation or writes', async (t) => {
@@ -279,33 +277,27 @@ test('HTTP requires auth, existing profile and valid DTO before generation or wr
   assert.equal(repository.rows.size, 0);
 });
 
-test('generation failure or invalid plan returns 502 without saving', async (t) => {
+test('HTTP creation does not wait for the generator', async (t) => {
   const repository = repositoryDouble();
-  let fail = true;
+  let called = false;
   const app = await createTopicsApp(repository, {
     async generate() {
-      if (fail) throw new Error('Provider unavailable');
-      return {};
+      called = true;
+      throw new Error('Provider unavailable');
     },
   });
   t.after(() => app.close());
-  for (const mode of [true, false]) {
-    fail = mode;
-    assert.equal(
-      (
-        await request(
-          app,
-          'POST',
-          '/users/me/topics',
-          { text: MOCK_TOPIC_TEXT },
-          alice,
-        )
-      ).status,
-      502,
-    );
-  }
-  assert.equal(repository.calls.filter((c) => typeof c === 'object').length, 0);
-  assert.equal(repository.rows.size, 0);
+  const response = await request(
+    app,
+    'POST',
+    '/users/me/topics',
+    { text: MOCK_TOPIC_TEXT },
+    alice,
+  );
+  assert.equal(response.status, 201);
+  assert.equal(response.body.generationStatus, 'pending');
+  assert.equal(called, false);
+  assert.equal(repository.rows.size, 1);
 });
 
 test('persistence error is not reported as successful creation', async (t) => {

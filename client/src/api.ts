@@ -23,6 +23,7 @@ export type Topic = {
   text: string;
   createdAt: string;
   notificationsEnabled: boolean;
+  generationStatus: 'pending' | 'processing' | 'ready' | 'failed';
 };
 
 type Article = {
@@ -204,4 +205,24 @@ export async function deleteTopic(apiFetch: ApiFetch, id: string) {
   );
   if (!response.ok)
     throw new Error(`API вернул ошибку HTTP ${response.status}.`);
+}
+
+export function topicGenerationPending(topic: Topic) {
+  return (
+    topic.generationStatus === 'pending' ||
+    topic.generationStatus === 'processing'
+  );
+}
+
+export async function retryTopic(
+  apiFetch: ApiFetch,
+  id: string,
+): Promise<Topic> {
+  const response = await apiFetch(
+    `/users/me/topics/${encodeURIComponent(id)}/retry`,
+    { method: 'POST' },
+  );
+  if (!response.ok)
+    throw new Error(`API вернул ошибку HTTP ${response.status}.`);
+  return response.json();
 }

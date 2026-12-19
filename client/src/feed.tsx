@@ -11,6 +11,8 @@ import {
   appendFeedPage,
   FEED_PAGE_SIZE,
   getTopics,
+  retryTopic,
+  topicGenerationPending,
   getFeedSidebar,
   getFeedPage,
   type FeedEvent,
@@ -198,6 +200,7 @@ export function Feed() {
   );
   const [topicsError, setTopicsError] = useState(false);
   const [revision, setRevision] = useState(0);
+  const [topicRevision, setTopicRevision] = useState(0);
   const [feedPage, setFeedPage] = useState<{ key: string; page: FeedPage }>();
   const cachedPages = useRef(new Map<string, FeedPage>());
   const nextPageRequest = useRef<() => void>(() => undefined);
@@ -252,8 +255,30 @@ export function Feed() {
         }
       });
     return () => controller.abort();
-  }, [apiFetch, revision, restoringTopic]);
+  }, [apiFetch, revision, topicRevision, restoringTopic]);
 
+  const generating = topics.some(topicGenerationPending);
+  useEffect(() => {
+    if (!generating) return;
+    const timer = window.setTimeout(
+      () => setTopicRevision((value) => value + 1),
+      4000,
+    );
+    return () => window.clearTimeout(timer);
+  }, [generating, revision, topicRevision]);
+  const [retryError, setRetryError] = useState(false);
+  async function retryGeneration(id: string) {
+    setRetryError(false);
+    try {
+      const updated = await retryTopic(apiFetch, id);
+      setTopics((current) =>
+        current.map((topic) => (topic.id === id ? updated : topic)),
+      );
+      setRevision((value) => value + 1);
+    } catch {
+      setRetryError(true);
+    }
+  }
   const selectedTopic = topics.find(({ id }) => id === topicId);
 
   useEffect(() => {
@@ -511,7 +536,7 @@ export function Feed() {
                 Все события <span>{sidebar?.total ?? 0}</span>
               </span>
             </button>
-            {sortedTopics.map(({ id, text }) => (
+            {sortedTopics.map(({ id, text, generationStatus }) => (
               <button
                 key={id}
                 className="topic-row"
@@ -531,7 +556,12 @@ export function Feed() {
                     {text}
                   </span>
                   <span className="topic-status">
-                    {topicCounts.get(text) ?? 0}
+                    {generationStatus === 'failed'
+                      ? 'Ошибка'
+                      : generationStatus === 'pending' ||
+                          generationStatus === 'processing'
+                        ? 'Настройка…'
+                        : (topicCounts.get(text) ?? 0)}
                   </span>
                 </span>
               </button>
@@ -649,7 +679,19 @@ export function Feed() {
             aria-busy={loading}
             className="event-list"
           >
-            {showSkeleton ? (
+            {selectedTopic && topicGenerationPending(selectedTopic) ? (
+              <div className="event-card feed-empty" role="status">
+                Настраиваем поиск…
+              </div>
+            ) : selectedTopic?.generationStatus === 'failed' ? (
+              <div className="event-card feed-empty" role="alert">
+                <p>Не удалось настроить поиск</p>
+                <button onClick={() => void retryGeneration(selectedTopic.id)}>
+                  Повторить
+                </button>
+                {retryError && <p>Не удалось повторить настройку</p>}
+              </div>
+            ) : showSkeleton ? (
               <div className="event-card" role="status">
                 Загрузка событий…
               </div>

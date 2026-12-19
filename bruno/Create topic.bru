@@ -25,3 +25,11 @@ body:json {
     "notificationsEnabled": false
   }
 }
+
+tests {
+  test("Topic is persisted and generation status is returned", function() {
+    expect([200, 201]).to.include(res.getStatus());
+    expect(["pending", "processing", "ready", "failed"]).to.include(res.getBody().generationStatus);
+    bru.setVar("topicId", res.getBody().id);
+  });
+}

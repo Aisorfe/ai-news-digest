@@ -35,7 +35,7 @@ export class RouterAiTopicQueryGenerator extends TopicQueryGenerator {
     this.client = client ?? new RouterAiLlmClient(config);
   }
 
-  async generate(text: string): Promise<unknown> {
+  async generate(text: string, signal?: AbortSignal): Promise<unknown> {
     try {
       return await trackLlmCall(
         this.logger,
@@ -44,6 +44,7 @@ export class RouterAiTopicQueryGenerator extends TopicQueryGenerator {
         (onCompletion) =>
           this.client.completeJson(
             {
+              signal,
               model: this.settings.model,
               temperature: 0.2,
               maxTokens: 4096,

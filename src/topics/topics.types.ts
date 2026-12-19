@@ -18,5 +18,6 @@ export interface TopicResponse {
   text: string;
   minArticleScore: number;
   notificationsEnabled: boolean;
+  generationStatus: 'pending' | 'processing' | 'ready' | 'failed';
   createdAt: string;
 }

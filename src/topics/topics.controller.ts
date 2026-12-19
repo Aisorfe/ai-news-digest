@@ -61,6 +61,15 @@ export class TopicsController {
     return result.topic;
   }
 
+  @Post(':topicId/retry')
+  @HttpCode(200)
+  retry(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('topicId', ParseUUIDPipe) topicId: string,
+  ) {
+    return this.topics.retry(user, topicId);
+  }
+
   @Post('batch')
   @HttpCode(200)
   createBatch(

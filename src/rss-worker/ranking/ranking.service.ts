@@ -22,7 +22,6 @@ import {
 } from '../../database/schema';
 import { RouterAiLlmClient } from '../../llm/routerai-llm.client';
 import { trackLlmCall } from '../../llm/llm-usage';
-import { TOPIC_RANKING_WAIT_FOR_RSS_MS } from '../../topics/ranking-schedule';
 import { ARTICLE_RANKING_PROMPT } from './ranking.prompt';
 import { rssWorkerSettings } from '../rss-worker.config';
 
@@ -63,6 +62,43 @@ export class RankingService implements BeforeApplicationShutdown {
   private rankNextTopic() {
     return this.database.db
       .transaction(async (tx) => {
+        const candidatesFor = (topicId: string | typeof topics.id) =>
+          tx
+            .selectDistinct({
+              id: articles.id,
+              title: articles.title,
+              hasSummary: sql<boolean>`coalesce(btrim(${articles.summaryStandard}) <> '', false) AND ${articles.processingStatus} = 'processed'`,
+            })
+            .from(topicSearchQueries)
+            .innerJoin(
+              queryArticles,
+              eq(queryArticles.searchQueryId, topicSearchQueries.searchQueryId),
+            )
+            .innerJoin(articles, eq(articles.id, queryArticles.articleId))
+            .where(
+              and(
+                eq(topicSearchQueries.topicId, topicId),
+                gte(
+                  articles.publishedAt,
+                  sql`now() - (${this.settings.RSS_ARTICLE_MAX_AGE_HOURS} * interval '1 hour')`,
+                ),
+                lte(articles.publishedAt, sql`now()`),
+                notExists(
+                  tx
+                    .select({ one: sql`1` })
+                    .from(topicArticleRankings)
+                    .where(
+                      and(
+                        eq(topicArticleRankings.topicId, topicId),
+                        eq(topicArticleRankings.articleId, articles.id),
+                        isNotNull(topicArticleRankings.score),
+                      ),
+                    ),
+                ),
+              ),
+            )
+            .orderBy(articles.id);
+
         const [topic] = await tx
           .select({
             id: topics.id,
@@ -73,7 +109,9 @@ export class RankingService implements BeforeApplicationShutdown {
           .from(topics)
           .where(
             and(
+              eq(topics.generationStatus, 'ready'),
               lte(topics.nextArticleRankingAt, sql`now()`),
+              exists(candidatesFor(topics.id)),
               exists(
                 tx
                   .select({ one: sql`1` })
@@ -87,41 +125,7 @@ export class RankingService implements BeforeApplicationShutdown {
           .for('no key update', { skipLocked: true });
         if (!topic) return false;
 
-        const candidates = await tx
-          .selectDistinct({
-            id: articles.id,
-            title: articles.title,
-            hasSummary: sql<boolean>`coalesce(btrim(${articles.summaryStandard}) <> '', false) AND ${articles.processingStatus} = 'processed'`,
-          })
-          .from(topicSearchQueries)
-          .innerJoin(
-            queryArticles,
-            eq(queryArticles.searchQueryId, topicSearchQueries.searchQueryId),
-          )
-          .innerJoin(articles, eq(articles.id, queryArticles.articleId))
-          .where(
-            and(
-              eq(topicSearchQueries.topicId, topic.id),
-              gte(
-                articles.publishedAt,
-                sql`now() - (${this.settings.RSS_ARTICLE_MAX_AGE_HOURS} * interval '1 hour')`,
-              ),
-              lte(articles.publishedAt, sql`now()`),
-              notExists(
-                tx
-                  .select({ one: sql`1` })
-                  .from(topicArticleRankings)
-                  .where(
-                    and(
-                      eq(topicArticleRankings.topicId, topic.id),
-                      eq(topicArticleRankings.articleId, articles.id),
-                      isNotNull(topicArticleRankings.score),
-                    ),
-                  ),
-              ),
-            ),
-          )
-          .orderBy(articles.id);
+        const candidates = await candidatesFor(topic.id);
 
         const newCount = candidates.length;
         let scores: number[] = [];
@@ -186,20 +190,23 @@ export class RankingService implements BeforeApplicationShutdown {
           }
         }
 
-        let interval = this.settings.RSS_ARTICLE_RANKING_INTERVAL_MS;
-        if (outcome === 'failed') {
-          interval = Math.min(interval, this.settings.RSS_RETRY_BASE_MS);
-        } else if (newCount === 0) {
-          interval = Math.min(interval, TOPIC_RANKING_WAIT_FOR_RSS_MS);
-        }
+        // A successful batch leaves the topic immediately eligible for new RSS results.
+        // On failure, keep the retry delay even when another RSS batch arrives.
+        const interval =
+          outcome === 'failed'
+            ? Math.min(
+                this.settings.RSS_ARTICLE_RANKING_INTERVAL_MS,
+                this.settings.RSS_RETRY_BASE_MS,
+              )
+            : 0;
         await tx
           .update(topics)
           .set({
             lastArticleRankingAt:
               outcome === 'success' && newCount > 0
-                ? sql`clock_timestamp()`
+                ? sql`statement_timestamp()`
                 : undefined,
-            nextArticleRankingAt: sql`clock_timestamp() + (${interval} * interval '1 millisecond')`,
+            nextArticleRankingAt: sql`statement_timestamp() + (${interval} * interval '1 millisecond')`,
           })
           .where(eq(topics.id, topic.id));
         return {

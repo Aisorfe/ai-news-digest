@@ -34,6 +34,8 @@ import {
   getFeedPage,
   getFeedSidebar,
   getTopics,
+  retryTopic,
+  topicGenerationPending,
   markFeedScopeRead,
   type ApiFetch,
   type FeedEvent,
@@ -119,6 +121,7 @@ export function MobileFeed({
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string>();
   const [revision, setRevision] = useState(0);
+  const [topicRevision, setTopicRevision] = useState(0);
   const [pageAttempt, setPageAttempt] = useState(0);
 
   useEffect(() => () => bulkReadRequest.current?.abort(), []);
@@ -216,7 +219,6 @@ export function MobileFeed({
 
   useEffect(() => {
     const controller = new AbortController();
-    setTopicsFailed(false);
     setSidebarFailed(false);
     setSidebarLoading(true);
     let sidebarInFlight = false;
@@ -241,6 +243,15 @@ export function MobileFeed({
     const sidebarTimer = setInterval(() => {
       if (AppState.currentState === 'active') refresh();
     }, 30_000);
+    return () => {
+      controller.abort();
+      clearInterval(sidebarTimer);
+    };
+  }, [apiFetch, revision, refresh]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setTopicsFailed(false);
     void getTopics(apiFetch, controller.signal).then(
       (result) => {
         if (controller.signal.aborted) return;
@@ -254,11 +265,8 @@ export function MobileFeed({
         if (!controller.signal.aborted) setTopicsFailed(true);
       },
     );
-    return () => {
-      controller.abort();
-      clearInterval(sidebarTimer);
-    };
-  }, [apiFetch, revision, refresh]);
+    return () => controller.abort();
+  }, [apiFetch, revision, topicRevision]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -329,6 +337,28 @@ export function MobileFeed({
     height / (eventCardSkeletonHeight + eventGap),
   );
   const { bottom } = useSafeAreaInsets();
+  const generating = topics.some(topicGenerationPending);
+  useEffect(() => {
+    if (!generating || !appActive) return;
+    const timer = setTimeout(
+      () => setTopicRevision((value) => value + 1),
+      4000,
+    );
+    return () => clearTimeout(timer);
+  }, [generating, appActive, revision, topicRevision]);
+  async function retryGeneration(id: string) {
+    try {
+      const updated = await retryTopic(apiFetch, id);
+      setTopics((current) =>
+        current.map((topic) =>
+          topic.id === id ? { ...topic, ...updated } : topic,
+        ),
+      );
+      refresh();
+    } catch (error) {
+      showError(error);
+    }
+  }
   const selectedTopic = topics.find(({ id }) => id === topicId);
   const title = selectedTopic?.text ?? 'Все события';
   const readIds = new Set([...optimisticReads, ...bulkReadIds]);
@@ -460,6 +490,7 @@ export function MobileFeed({
   }
 
   function topicRow(id: string | undefined, text: string) {
+    const topic = topics.find((item) => item.id === id);
     const active = id === topicId;
     const marking = markingFeed === (id ?? null);
     const unreadCount =
@@ -490,6 +521,11 @@ export function MobileFeed({
             numberOfLines={1}
           >
             {text}
+            {topic?.generationStatus === 'failed'
+              ? ' · Ошибка'
+              : topic && topicGenerationPending(topic)
+                ? ' · Настройка…'
+                : ''}
           </Text>
           {unreadCount > 0 && (
             <UnreadIndicator count={unreadCount} hot={hasHot} />
@@ -698,7 +734,21 @@ export function MobileFeed({
             />
           }
           ListEmptyComponent={
-            error ? null : loading ? (
+            selectedTopic && topicGenerationPending(selectedTopic) ? (
+              <View style={styles.empty}>
+                <Text style={styles.text}>Настраиваем поиск…</Text>
+              </View>
+            ) : selectedTopic?.generationStatus === 'failed' ? (
+              <View style={styles.empty}>
+                <Text style={styles.text}>Не удалось настроить поиск</Text>
+                <Text
+                  style={styles.green}
+                  onPress={() => void retryGeneration(selectedTopic.id)}
+                >
+                  Повторить
+                </Text>
+              </View>
+            ) : error ? null : loading ? (
               <View
                 style={[styles.event, styles.skeletonList]}
                 accessible

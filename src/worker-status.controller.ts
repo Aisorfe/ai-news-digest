@@ -160,6 +160,7 @@ export class WorkerStatusController {
         nextPollAt: isoDate(row.nextPollAt),
         lastPolledAt: isoDate(row.lastPolledAt),
         lastSuccessAt: isoDate(row.lastSuccessAt),
+        rateLimited: row.pausedUntil !== null,
         pausedUntil: isoDate(row.pausedUntil),
       })),
       articles: {

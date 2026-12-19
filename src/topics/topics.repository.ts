@@ -12,7 +12,6 @@ import {
 import type { AuthenticatedUser } from '../auth/authenticated-user';
 import type { TopicSettings } from './create-topic.dto';
 import type { TopicPlan } from './topics.types';
-import { TOPIC_RANKING_WAIT_FOR_RSS_MS } from './ranking-schedule';
 
 type Reader = Pick<DatabaseService['db'], 'select'>;
 const topicFields = {
@@ -20,6 +19,7 @@ const topicFields = {
   text: topics.topicText,
   minArticleScore: topics.minArticleScore,
   createdAt: topics.createdAt,
+  generationStatus: topics.generationStatus,
 };
 const subscribedTopicFields = {
   ...topicFields,
@@ -149,9 +149,6 @@ export class TopicsRepository {
   async create(
     userId: string,
     text: string,
-    plan: TopicPlan,
-    source: string,
-    sourceParams: Record<string, unknown>,
     minArticleScore?: number,
     notificationsEnabled = false,
   ) {
@@ -171,8 +168,8 @@ export class TopicsRepository {
           .values({
             topicText: text,
             minArticleScore,
-            matchCriteria: plan.matchCriteria,
-            nextArticleRankingAt: sql`now() + (${TOPIC_RANKING_WAIT_FOR_RSS_MS} * interval '1 millisecond')`,
+            matchCriteria: {},
+            generationStatus: 'pending',
           })
           .returning(topicFields);
         if (!topic) throw new Error('Topic insert returned no row');
@@ -180,56 +177,134 @@ export class TopicsRepository {
           .insert(userTopics)
           .values({ userId, topicId: topic.id, notificationsEnabled });
 
-        // Единый порядок захвата уникальных ключей уменьшает риск взаимных блокировок.
-        for (const query of [...plan.queries].sort((a, b) =>
-          a.normalizedQuery < b.normalizedQuery
-            ? -1
-            : a.normalizedQuery > b.normalizedQuery
-              ? 1
-              : 0,
-        )) {
-          const [inserted] = await tx
-            .insert(searchQueries)
-            .values({
-              source,
-              sourceParams,
-              queryText: query.text,
-              normalizedQuery: query.normalizedQuery,
-            })
-            .onConflictDoNothing({
-              target: [
-                searchQueries.source,
-                searchQueries.normalizedQuery,
-                searchQueries.sourceParams,
-              ],
-            })
-            .returning({ id: searchQueries.id });
-          // Отдельный SELECT видит конкурентно закоммиченную запись в READ COMMITTED.
-          // Никаких UPDATE: расписание и история опроса переиспользуемой записи сохраняются.
-          const queryRow =
-            inserted ??
-            (
-              await tx
-                .select({ id: searchQueries.id })
-                .from(searchQueries)
-                .where(
-                  and(
-                    eq(searchQueries.source, source),
-                    eq(searchQueries.normalizedQuery, query.normalizedQuery),
-                    eq(searchQueries.sourceParams, sourceParams),
-                  ),
-                )
-                .limit(1)
-            )[0];
-          if (!queryRow) throw new Error('Search query insert returned no row');
-          await tx.insert(topicSearchQueries).values({
-            topicId: topic.id,
-            searchQueryId: queryRow.id,
-          });
-        }
         return { topic: { ...topic, notificationsEnabled }, created: true };
       },
       { isolationLevel: 'read committed' },
     );
+  }
+
+  async retry(identity: AuthenticatedUser, topicId: string) {
+    const db = this.database.db;
+    const owner = db
+      .select({ one: sql`1` })
+      .from(userTopics)
+      .innerJoin(users, eq(users.id, userTopics.userId))
+      .where(
+        and(
+          eq(userTopics.topicId, topics.id),
+          eq(users.authIssuer, identity.iss),
+          eq(users.authSubject, identity.sub),
+        ),
+      );
+    await db
+      .update(topics)
+      .set({
+        generationStatus: 'pending',
+        generationAttempts: 0,
+        generationAvailableAt: sql`now()`,
+        generationToken: null,
+      })
+      .where(
+        and(
+          eq(topics.id, topicId),
+          eq(topics.generationStatus, 'failed'),
+          exists(owner),
+        ),
+      );
+    const [topic] = await this.database.db
+      .select(subscribedTopicFields)
+      .from(userTopics)
+      .innerJoin(users, eq(users.id, userTopics.userId))
+      .innerJoin(topics, eq(topics.id, userTopics.topicId))
+      .where(
+        and(
+          eq(topics.id, topicId),
+          eq(users.authIssuer, identity.iss),
+          eq(users.authSubject, identity.sub),
+        ),
+      );
+    return topic;
+  }
+
+  async completeGeneration(
+    topicId: string,
+    token: string,
+    plan: TopicPlan,
+    source: string,
+    sourceParams: Record<string, unknown>,
+  ) {
+    return this.database.db.transaction(async (tx) => {
+      const [topic] = await tx
+        .update(topics)
+        .set({
+          matchCriteria: plan.matchCriteria,
+          generationStatus: 'ready',
+          generationToken: null,
+          updatedAt: sql`now()`,
+          nextArticleRankingAt: sql`now()`,
+        })
+        .where(
+          and(
+            eq(topics.id, topicId),
+            eq(topics.generationToken, token),
+            exists(
+              tx
+                .select({ one: sql`1` })
+                .from(userTopics)
+                .where(eq(userTopics.topicId, topics.id)),
+            ),
+          ),
+        )
+        .returning({ id: topics.id });
+      if (!topic) return false;
+      // Единый порядок захвата уникальных ключей уменьшает риск взаимных блокировок.
+      for (const query of [...plan.queries].sort((a, b) =>
+        a.normalizedQuery < b.normalizedQuery
+          ? -1
+          : a.normalizedQuery > b.normalizedQuery
+            ? 1
+            : 0,
+      )) {
+        const [inserted] = await tx
+          .insert(searchQueries)
+          .values({
+            source,
+            sourceParams,
+            queryText: query.text,
+            normalizedQuery: query.normalizedQuery,
+          })
+          .onConflictDoNothing({
+            target: [
+              searchQueries.source,
+              searchQueries.normalizedQuery,
+              searchQueries.sourceParams,
+            ],
+          })
+          .returning({ id: searchQueries.id });
+        // Отдельный SELECT видит конкурентно закоммиченную запись в READ COMMITTED.
+        // Никаких UPDATE: расписание и история опроса переиспользуемой записи сохраняются.
+        const queryRow =
+          inserted ??
+          (
+            await tx
+              .select({ id: searchQueries.id })
+              .from(searchQueries)
+              .where(
+                and(
+                  eq(searchQueries.source, source),
+                  eq(searchQueries.normalizedQuery, query.normalizedQuery),
+                  eq(searchQueries.sourceParams, sourceParams),
+                ),
+              )
+              .limit(1)
+          )[0];
+        if (!queryRow) throw new Error('Search query insert returned no row');
+        await tx.insert(topicSearchQueries).values({
+          topicId,
+          searchQueryId: queryRow.id,
+        });
+      }
+      return true;
+    });
   }
 }

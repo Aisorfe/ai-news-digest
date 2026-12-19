@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { TopicGenerationService } from './topics/topic-generation.service';
 import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { RssWorkerModule } from './rss-worker/rss-worker.module';
@@ -27,6 +28,7 @@ async function bootstrap() {
   process.once('SIGTERM', shutdown);
   try {
     await Promise.all([
+      app.get(TopicGenerationService).run(),
       app.get(RssWorkerService).run(),
       app.get(RankingService).run(),
       app.get(ArticleProcessingService).run(),

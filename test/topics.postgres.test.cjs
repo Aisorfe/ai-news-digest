@@ -8,6 +8,10 @@ const { Pool } = require('pg');
 const { drizzle } = require('drizzle-orm/node-postgres');
 const { UsersRepository } = require('../dist/users/users.repository');
 const { UsersService } = require('../dist/users/users.service');
+const { ConfigService } = require('@nestjs/config');
+const {
+  TopicGenerationService,
+} = require('../dist/topics/topic-generation.service');
 const { TopicsRepository } = require('../dist/topics/topics.repository');
 const {
   MOCK_TOPIC_PLAN,
@@ -104,6 +108,7 @@ test(
       for (const migrationName of [
         '0010_article_ranking_scores.sql',
         '0011_topic_min_article_score.sql',
+        '0013_left_captain_britain.sql',
       ]) {
         await pool.query(
           readFileSync(
@@ -126,6 +131,15 @@ test(
         },
       };
       app = await createTopicsApp(repository, generator);
+      const worker = new TopicGenerationService(
+        { db: drizzle(pool) },
+        repository,
+        generator,
+        new ConfigService({ NODE_ENV: 'test', TOPIC_GENERATOR_MODE: 'mock' }),
+      );
+      const drain = async () => {
+        while (await worker.generateNext()) {}
+      };
       const createUser = (sub) => users.getMe({ iss: 'local-dev', sub });
       const counts = async () =>
         (
@@ -264,6 +278,7 @@ test(
           );
           assert.equal(listed.body[0].minArticleScore, 8);
           assert.equal(listed.body[0].notificationsEnabled, true);
+          await drain();
           assert.deepEqual(await counts(), {
             topics: 1,
             subscriptions: 1,
@@ -309,6 +324,7 @@ test(
           assert.equal(responses.filter((r) => r.status === 201).length, 1);
           assert.equal(responses.filter((r) => r.status === 200).length, 19);
           assert.equal(new Set(responses.map((r) => r.body.id)).size, 1);
+          await drain();
           assert.deepEqual(await counts(), {
             topics: 1,
             subscriptions: 1,
@@ -344,6 +360,7 @@ test(
             assert.equal(response.status, 200);
             assert.deepEqual(response.body, [expected]);
           }
+          await drain();
           assert.deepEqual(await counts(), {
             topics: 2,
             subscriptions: 2,
@@ -426,6 +443,7 @@ test(
             ).body,
             [topic],
           );
+          await drain();
           assert.deepEqual(await counts(), {
             topics: 1,
             subscriptions: 1,
@@ -445,6 +463,7 @@ test(
               .status,
             201,
           );
+          await drain();
           await pool.query(`UPDATE search_queries SET next_poll_at = '2030-01-01T00:00:00Z',
         last_polled_at = '2026-01-01T00:00:00Z', last_success_at = '2026-01-01T00:00:00Z',
         last_http_status = 200, consecutive_failures = 2`);
@@ -456,6 +475,7 @@ test(
               .status,
             201,
           );
+          await drain();
           assert.deepEqual(
             (await pool.query('SELECT * FROM search_queries ORDER BY id')).rows,
             before,
@@ -464,36 +484,172 @@ test(
       );
 
       await t.test(
-        'generation errors and invalid outputs create no rows',
+        'generation errors retry and preserve the topic',
         async () => {
           await reset();
           await createUser('alice');
-          for (const behavior of ['failure', 'invalid']) {
-            generatorBehavior = behavior;
-            assert.equal(
-              (
-                await request(
-                  app,
-                  'POST',
-                  '/users/me/topics',
-                  body,
-                  aliceHeaders,
-                )
-              ).status,
-              502,
+          generatorBehavior = 'failure';
+          const response = await request(
+            app,
+            'POST',
+            '/users/me/topics',
+            body,
+            aliceHeaders,
+          );
+          assert.equal(response.status, 201);
+          assert.equal(response.body.generationStatus, 'pending');
+          assert.deepEqual(await counts(), {
+            topics: 1,
+            subscriptions: 1,
+            queries: 0,
+            links: 0,
+          });
+          const status = async () =>
+            (await pool.query('SELECT generation_status FROM topics')).rows[0]
+              .generation_status;
+          for (let attempt = 0; attempt < 3; attempt++) {
+            await pool.query(
+              'UPDATE topics SET generation_available_at = now()',
             );
+            await worker.generateNext();
+            assert.equal(await status(), attempt === 2 ? 'failed' : 'pending');
+            generatorBehavior = 'invalid';
+          }
+          const url = '/users/me/topics/' + response.body.id + '/retry';
+          await createUser('bob');
+          assert.equal(
+            (await request(app, 'POST', url, undefined, bobHeaders)).status,
+            404,
+          );
+          assert.equal(
+            (await request(app, 'POST', url, undefined, aliceHeaders)).body
+              .generationStatus,
+            'pending',
+          );
+          generatorBehavior = 'valid';
+          await drain();
+          assert.equal(await status(), 'ready');
+          assert.deepEqual(await counts(), {
+            topics: 1,
+            subscriptions: 1,
+            queries: 5,
+            links: 5,
+          });
+        },
+      );
+
+      await t.test(
+        'concurrent workers claim once and expired claims cannot overwrite results',
+        async () => {
+          await reset();
+          await createUser('alice');
+          const response = await request(
+            app,
+            'POST',
+            '/users/me/topics',
+            body,
+            aliceHeaders,
+          );
+          let release;
+          let started;
+          const entered = new Promise((resolve) => {
+            started = resolve;
+          });
+          const slow = new TopicGenerationService(
+            { db: drizzle(pool) },
+            repository,
+            {
+              async generate() {
+                started();
+                return new Promise((resolve) => {
+                  release = resolve;
+                });
+              },
+            },
+            new ConfigService({
+              NODE_ENV: 'test',
+              TOPIC_GENERATOR_MODE: 'mock',
+            }),
+          );
+          const running = slow.generateNext();
+          try {
+            await entered;
+            assert.equal(await worker.generateNext(), false);
+            await pool.query(
+              'UPDATE topics SET generation_available_at = now()',
+            );
+            assert.equal(await worker.generateNext(), true);
+            const stalePlan = structuredClone(MOCK_TOPIC_PLAN);
+            stalePlan.matchCriteria.description = 'Stale result';
+            release(stalePlan);
+            await running;
+            const row = (
+              await pool.query(
+                'SELECT generation_status, generation_attempts, match_criteria FROM topics WHERE id = $1',
+                [response.body.id],
+              )
+            ).rows[0];
+            assert.equal(row.generation_status, 'ready');
+            assert.equal(row.generation_attempts, 2);
+            assert.deepEqual(row.match_criteria, MOCK_TOPIC_PLAN.matchCriteria);
             assert.deepEqual(await counts(), {
-              topics: 0,
-              subscriptions: 0,
-              queries: 0,
-              links: 0,
+              topics: 1,
+              subscriptions: 1,
+              queries: 5,
+              links: 5,
             });
+          } finally {
+            release?.(MOCK_TOPIC_PLAN);
+            await running;
           }
         },
       );
 
       await t.test(
-        'saving failure rolls back topic, subscription, queries and links',
+        'removing the last subscription during generation discards the result',
+        async () => {
+          await reset();
+          await createUser('alice');
+          const response = await request(
+            app,
+            'POST',
+            '/users/me/topics',
+            body,
+            aliceHeaders,
+          );
+          const deletingWorker = new TopicGenerationService(
+            { db: drizzle(pool) },
+            repository,
+            {
+              async generate() {
+                await request(
+                  app,
+                  'DELETE',
+                  '/users/me/topics/' + response.body.id,
+                  undefined,
+                  aliceHeaders,
+                );
+                return MOCK_TOPIC_PLAN;
+              },
+            },
+            new ConfigService({
+              NODE_ENV: 'test',
+              TOPIC_GENERATOR_MODE: 'mock',
+            }),
+          );
+          assert.equal(await deletingWorker.generateNext(), true);
+          assert.equal(await worker.generateNext(), false);
+          assert.deepEqual(await counts(), {
+            topics: 1,
+            subscriptions: 0,
+            queries: 0,
+            links: 0,
+          });
+        },
+      );
+
+      await t.test(
+        'saving failure rolls back generation but preserves topic and subscription',
         async () => {
           await reset();
           await createUser('alice');
@@ -519,11 +675,12 @@ test(
                   aliceHeaders,
                 )
               ).status,
-              500,
+              201,
             );
+            await worker.generateNext();
             assert.deepEqual(await counts(), {
-              topics: 0,
-              subscriptions: 0,
+              topics: 1,
+              subscriptions: 1,
               queries: 0,
               links: 0,
             });
