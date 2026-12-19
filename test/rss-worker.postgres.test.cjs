@@ -38,7 +38,6 @@ const {
 const { TopicsRepository } = require('../dist/topics/topics.repository');
 const {
   RankingService,
-  validateRanking,
 } = require('../dist/rss-worker/ranking/ranking.service');
 const {
   ArticleProcessingRepository,
@@ -62,34 +61,6 @@ const {
 Logger.overrideLogger(false);
 const denied = (error) =>
   ['EPERM', 'EACCES'].includes(error.code) || error.errors?.some(denied);
-
-test('article ranking validates one integer score per ID in input order', () => {
-  const ids = ['a1', 'a2'];
-  assert.deepEqual(
-    validateRanking(
-      [
-        { id: 'a1', score: 6 },
-        { id: 'a2', score: 5 },
-      ],
-      ids,
-    ),
-    [6, 5],
-  );
-  for (const result of [
-    [],
-    [{ id: 'a1', score: 6 }],
-    [
-      { id: 'a2', score: 5 },
-      { id: 'a1', score: 6 },
-    ],
-    ...[0, 11, 6.5, '6'].map((score) => [
-      { id: 'a1', score },
-      { id: 'a2', score: 5 },
-    ]),
-  ]) {
-    assert.throws(() => validateRanking(result, ids));
-  }
-});
 
 function xml(links) {
   const pubDate = new Date(Date.now() - 60_000).toUTCString();

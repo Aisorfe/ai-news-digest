@@ -26,7 +26,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --dir client install --frozen-lockfile
       - run: pnpm typecheck
-      - run: pnpm build
+      - run: pnpm test:unit
       - run: pnpm --dir client build
 
   deploy:
