@@ -6,7 +6,7 @@ import {
   sortLabels,
 } from './feed-presentation';
 import { UiIcon } from './ui-icon';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   appendFeedPage,
   FEED_PAGE_SIZE,
@@ -61,17 +61,16 @@ function readFeedPreferences(key: string) {
 function EventCard({
   event,
   unread,
-  keepNew,
+  scope,
   markRead,
 }: {
   event: FeedEvent;
   unread: boolean;
-  keepNew: boolean;
+  scope: string;
   markRead: (id: string) => void;
 }) {
   const card = useRef<HTMLElement>(null);
-  useMarkCardRead(card, event.id, unread, markRead);
-  const isNew = unread || keepNew;
+  useMarkCardRead(card, event.id, unread, scope, markRead);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const detailsId = `event-details-${event.id}`;
   const eventDate = getEventDate(event);
@@ -79,7 +78,7 @@ function EventCard({
   return (
     <article
       ref={card}
-      className={isNew ? 'event-card event-card-new' : 'event-card'}
+      className={unread ? 'event-card event-card-new' : 'event-card'}
     >
       <div className="event-meta">
         <div className="event-topics">
@@ -92,7 +91,7 @@ function EventCard({
               🔥
             </span>
           )}
-          {isNew && <span className="event-tag new-event-tag">Новое</span>}
+          {unread && <span className="event-tag new-event-tag">Новое</span>}
           {event.newsType === 'new_information' && (
             <span className="event-tag new-information-tag">
               Новые подробности
@@ -164,16 +163,6 @@ export function Feed() {
   const { optimisticReads, markRead } = useWebFeedReadQueue(
     apiFetch,
     preferenceScope ? `${preferencesKey}:read-queue` : '',
-  );
-  const [readInCurrentTopic, setReadInCurrentTopic] = useState(
-    () => new Set<string>(),
-  );
-  const markReadInCurrentTopic = useCallback(
-    (id: string) => {
-      markRead(id);
-      setReadInCurrentTopic((previous) => new Set(previous).add(id));
-    },
-    [markRead],
   );
   const [initialPreferences] = useState(() =>
     preferenceScope ? readFeedPreferences(preferencesKey) : undefined,
@@ -445,7 +434,6 @@ export function Feed() {
     }
     if (nextTopicId === topicId) return;
     setError(undefined);
-    setReadInCurrentTopic(new Set());
     setTopicId(nextTopicId);
   };
 
@@ -719,8 +707,8 @@ export function Feed() {
                     !sidebarReadIds.has(event.id) &&
                     !optimisticReads.has(event.id)
                   }
-                  keepNew={readInCurrentTopic.has(event.id)}
-                  markRead={markReadInCurrentTopic}
+                  scope={feedKey}
+                  markRead={markRead}
                 />
               ))
             )}

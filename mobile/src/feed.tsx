@@ -23,7 +23,6 @@ import {
   View,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
-  type ViewToken,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -48,11 +47,7 @@ import {
   eventCardSkeletonHeight,
 } from './feed-card';
 import { countUnreadEvents } from './feed-index';
-import {
-  readViewabilityConfig,
-  useMarkVisibleEventsRead,
-  useMobileFeedReadQueue,
-} from './feed-read';
+import { useMarkScrolledEventsRead, useMobileFeedReadQueue } from './feed-read';
 import { BrandIcon, fonts, fontSizes, Icon, IconButton } from './feed-ui';
 import { TopicEditor, type FeedTopic } from './topic-editor';
 import { WorkerStatus } from './worker-status';
@@ -81,6 +76,7 @@ export function MobileFeed({
   const [headerHeight, setHeaderHeight] = useState(0);
   const [headerHidden, setHeaderHidden] = useState(false);
   const headerScrollAnchor = useRef(0);
+  const readScrollOffset = useRef(0);
   const [hotOnly, setHotOnly] = useState(false);
   const [sidebar, setSidebar] = useState<FeedSidebar>();
   const [bulkReadIds, setBulkReadIds] = useState(() => new Set<string>());
@@ -93,11 +89,6 @@ export function MobileFeed({
   const [appActive, setAppActive] = useState(
     AppState.currentState === 'active',
   );
-  const [viewableIndices, setViewableIndices] = useState<number[]>([]);
-  const [readInCurrentTopic, setReadInCurrentTopic] = useState<{
-    topicId: string | undefined;
-    ids: Set<string>;
-  }>();
   const [sidebarFailed, setSidebarFailed] = useState(false);
   const [sidebarLoading, setSidebarLoading] = useState(true);
   const [profileMenuTop, setProfileMenuTop] = useState<number>();
@@ -150,6 +141,7 @@ export function MobileFeed({
       contentSize.height - layoutMeasurement.height,
     );
     const offset = Math.max(0, Math.min(contentOffset.y, maxOffset));
+    readScrollOffset.current = offset;
     const anchor = headerScrollAnchor.current;
 
     if (offset === 0 || topicsOpen || refreshing) {
@@ -320,13 +312,12 @@ export function MobileFeed({
     setTopicsOpen(false);
     if (id === topicId) return;
     listRef.current?.scrollToOffset({ offset: 0, animated: false });
-    setReadInCurrentTopic(undefined);
     resetPage();
     setTopicId(id);
   }
 
   function resetPage() {
-    setViewableIndices([]);
+    readScrollOffset.current = 0;
     setLoading(true);
     setLoadedPage(undefined);
     setCursor(undefined);
@@ -374,34 +365,18 @@ export function MobileFeed({
     hotTopics,
     hasHotUnread,
   } = countUnreadEvents(sidebar?.events, readIds);
-  const onViewableItemsChanged = useCallback(
-    ({ viewableItems }: { viewableItems: ViewToken<FeedEvent>[] }) => {
-      setViewableIndices(
-        viewableItems.flatMap(({ index }) => (index === null ? [] : [index])),
-      );
-    },
-    [],
+  const readViewabilityPairs = useMarkScrolledEventsRead(
+    page?.events,
+    readIds,
+    appActive &&
+      !topicsOpen &&
+      !workerOpen &&
+      !editingTopic &&
+      profileMenuTop === undefined,
+    JSON.stringify([feedKey, revision]),
+    readScrollOffset,
+    markRead,
   );
-  const markReadInCurrentTopic = useCallback(
-    (id: string) => {
-      markRead(id);
-      setReadInCurrentTopic((previous) => ({
-        topicId,
-        ids: new Set(previous?.topicId === topicId ? previous?.ids : []).add(
-          id,
-        ),
-      }));
-    },
-    [markRead, topicId],
-  );
-  const visibleUnread =
-    appActive && !topicsOpen && !workerOpen && profileMenuTop === undefined
-      ? viewableIndices.flatMap((index) => {
-          const event = page?.events[index];
-          return event && !readIds.has(event.id) ? [event.id] : [];
-        })
-      : [];
-  useMarkVisibleEventsRead(visibleUnread, markReadInCurrentTopic);
   const sortedTopics = [...topics].sort(
     (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt),
   );
@@ -683,8 +658,7 @@ export function MobileFeed({
         <Animated.FlatList
           key={feedKey}
           ref={listRef}
-          viewabilityConfig={readViewabilityConfig}
-          onViewableItemsChanged={onViewableItemsChanged}
+          viewabilityConfigCallbackPairs={readViewabilityPairs}
           accessibilityElementsHidden={topicsOpen}
           style={styles.list}
           contentContainerStyle={{
@@ -700,15 +674,7 @@ export function MobileFeed({
           keyExtractor={({ id }) => id}
           renderItem={({ item }) => (
             <View style={styles.event}>
-              <EventCard
-                event={item}
-                unread={
-                  !bulkReadIds.has(item.id) &&
-                  (!readIds.has(item.id) ||
-                    (readInCurrentTopic?.topicId === topicId &&
-                      readInCurrentTopic?.ids.has(item.id) === true))
-                }
-              />
+              <EventCard event={item} unread={!readIds.has(item.id)} />
             </View>
           )}
           ItemSeparatorComponent={() => <View style={styles.separator} />}

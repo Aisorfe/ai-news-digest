@@ -1,7 +1,7 @@
 import { File, Paths } from 'expo-file-system';
-import { useEffect, useMemo, useRef } from 'react';
-import { AppState } from 'react-native';
-import type { ApiFetch } from '../../client/src/api';
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { AppState, type ViewToken } from 'react-native';
+import type { ApiFetch, FeedEvent } from '../../client/src/api';
 import {
   parseReadQueue,
   useFeedReadQueue,
@@ -47,39 +47,66 @@ export function useMobileFeedReadQueue(apiFetch: ApiFetch, subject: string) {
   return useFeedReadQueue(apiFetch, storage, subscribeResume);
 }
 
-export const readViewabilityConfig = { itemVisiblePercentThreshold: 50 };
-
-export function useMarkVisibleEventsRead(
-  visibleUnread: readonly string[],
+export function useMarkScrolledEventsRead(
+  events: readonly FeedEvent[] | undefined,
+  readIds: ReadonlySet<string>,
+  enabled: boolean,
+  scope: string,
+  scrollOffset: RefObject<number>,
   markRead: (id: string) => void,
 ) {
-  const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const [visible, setVisible] = useState<ViewToken<FeedEvent>[]>([]);
+  const previous = useRef<
+    { id: string; index: number; offset: number } | undefined
+  >(undefined);
 
   useEffect(() => {
-    const pending = timers.current;
-    return () => {
-      for (const timer of pending.values()) clearTimeout(timer);
-      pending.clear();
+    previous.current = undefined;
+  }, [scope, enabled]);
+
+  useEffect(() => {
+    if (!enabled || AppState.currentState !== 'active' || !events) return;
+
+    const firstVisible = Math.min(
+      ...visible.flatMap(({ item, index }) =>
+        index !== null && events[index]?.id === item.id ? [index] : [],
+      ),
+    );
+    if (!Number.isFinite(firstVisible)) return;
+
+    const offset = scrollOffset.current;
+    const last = previous.current;
+    if (last?.index === firstVisible && last.id === events[firstVisible].id)
+      return;
+    previous.current = {
+      id: events[firstVisible].id,
+      index: firstVisible,
+      offset,
     };
-  }, [markRead]);
+    if (
+      !last ||
+      events[last.index]?.id !== last.id ||
+      offset <= last.offset ||
+      firstVisible <= last.index
+    )
+      return;
 
-  useEffect(() => {
-    const pending = timers.current;
-    const visible = new Set(visibleUnread);
-    for (const [id, timer] of pending) {
-      if (visible.has(id)) continue;
-      clearTimeout(timer);
-      pending.delete(id);
+    for (const { id } of events.slice(last.index, firstVisible)) {
+      if (!readIds.has(id)) markRead(id);
     }
-    for (const id of visible) {
-      if (pending.has(id)) continue;
-      pending.set(
-        id,
-        setTimeout(() => {
-          pending.delete(id);
-          if (AppState.currentState === 'active') markRead(id);
-        }, 1_000),
-      );
-    }
-  }, [markRead, visibleUnread]);
+  }, [enabled, events, markRead, readIds, scope, scrollOffset, visible]);
+
+  return useMemo(
+    () => [
+      {
+        viewabilityConfig: { itemVisiblePercentThreshold: 0 },
+        onViewableItemsChanged: ({
+          viewableItems,
+        }: {
+          viewableItems: ViewToken<FeedEvent>[];
+        }) => setVisible(viewableItems),
+      },
+    ],
+    [],
+  );
 }

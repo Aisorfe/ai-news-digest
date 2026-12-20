@@ -52,54 +52,38 @@ export function useMarkCardRead(
   card: RefObject<HTMLElement | null>,
   id: string,
   unread: boolean,
+  scope: string,
   markRead: (id: string) => void,
 ) {
   useEffect(() => {
     const element = card.current;
     if (!element || !unread) return;
 
-    let timer: number | undefined;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (
-            entry.intersectionRatio < 0.5 ||
-            document.visibilityState !== 'visible'
-          ) {
-            cancel();
-          } else if (timer === undefined) {
-            timer = window.setTimeout(() => {
-              const fellBelowThreshold = observer
-                .takeRecords()
-                .some((record) => record.intersectionRatio < 0.5);
-              timer = undefined;
-              if (!fellBelowThreshold && document.visibilityState === 'visible')
-                markRead(id);
-              else restart();
-            }, 1_000);
-          }
-        }
-      },
-      { threshold: 0.5 },
-    );
+    let previousOffset = window.scrollY;
+    let wasBelowTop = element.getBoundingClientRect().bottom > 0;
 
-    function cancel() {
-      window.clearTimeout(timer);
-      timer = undefined;
-    }
-
-    const restart = () => {
-      cancel();
-      observer.disconnect();
-      if (document.visibilityState === 'visible') observer.observe(element);
+    const onScroll = () => {
+      if (document.visibilityState !== 'visible') return;
+      const offset = window.scrollY;
+      const belowTop = element.getBoundingClientRect().bottom > 0;
+      if (offset > previousOffset && wasBelowTop && !belowTop) {
+        markRead(id);
+        window.removeEventListener('scroll', onScroll);
+      }
+      previousOffset = offset;
+      wasBelowTop = belowTop;
     };
 
-    restart();
-    document.addEventListener('visibilitychange', restart);
+    const resetPosition = () => {
+      previousOffset = window.scrollY;
+      wasBelowTop = element.getBoundingClientRect().bottom > 0;
+    };
+
+    window.addEventListener('scroll', onScroll, { passive: true });
+    document.addEventListener('visibilitychange', resetPosition);
     return () => {
-      cancel();
-      observer.disconnect();
-      document.removeEventListener('visibilitychange', restart);
+      window.removeEventListener('scroll', onScroll);
+      document.removeEventListener('visibilitychange', resetPosition);
     };
-  }, [card, id, markRead, unread]);
+  }, [card, id, markRead, scope, unread]);
 }
