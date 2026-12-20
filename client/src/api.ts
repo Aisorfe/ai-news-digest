@@ -40,6 +40,7 @@ export type FeedEvent = {
   summaryShort: string | null;
   summaryStandard: string | null;
   newsType: 'current_event' | 'new_information' | null;
+  firstSeenAt: string;
   lastMaterialUpdateAt: string;
   readAt: string | null;
   topics: string[];
@@ -59,7 +60,6 @@ export type FeedSidebar = {
   })[];
 };
 
-export type Sort = 'updated' | 'publishedAt' | 'articleCount';
 export const FEED_PAGE_SIZE = 30;
 
 async function loadJson<T>(
@@ -131,12 +131,10 @@ export async function markFeedScopeRead(
 export function getFeedPage(
   apiFetch: ApiFetch,
   {
-    sort = 'updated',
     topicId,
     hotOnly,
     cursor,
   }: {
-    sort?: Sort;
     topicId?: string;
     hotOnly?: boolean;
     cursor?: string | null;
@@ -144,7 +142,6 @@ export function getFeedPage(
   signal?: AbortSignal,
 ) {
   const params = [`limit=${FEED_PAGE_SIZE}`];
-  if (sort !== 'updated') params.push(`sort=${encodeURIComponent(sort)}`);
   if (topicId) params.push(`topicId=${encodeURIComponent(topicId)}`);
   if (hotOnly) params.push('hotOnly=true');
   if (cursor) params.push(`cursor=${encodeURIComponent(cursor)}`);
@@ -161,7 +158,7 @@ export function appendFeedPage(previous: FeedPage, page: FeedPage): FeedPage {
     events: [
       ...previous.events,
       ...page.events.filter(({ id }) => !known.has(id)),
-    ],
+    ].sort((a, b) => Date.parse(b.firstSeenAt) - Date.parse(a.firstSeenAt)),
     nextCursor: page.nextCursor,
   };
 }

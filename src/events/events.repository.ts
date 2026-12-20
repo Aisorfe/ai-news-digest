@@ -120,7 +120,8 @@ export class EventsRepository {
         })
         .from(events)
         .leftJoin(userEventReads, this.readForUser(user.id))
-        .where(condition);
+        .where(condition)
+        .orderBy(desc(events.firstSeenAt), asc(events.id));
       const counts = new Map<string, number>();
       for (const event of index) {
         for (const name of event.topics)
@@ -140,12 +141,14 @@ export class EventsRepository {
       };
     }
 
-    const appeared = sql`(SELECT extract(epoch from min(matched_at))
-      FROM ${this.matchingTopics(user.id, topicId, 'matchedAt')} AS matching)`;
+    const created = sql`extract(epoch from ${events.firstSeenAt})`;
     let nextCursor: string | null = null;
     let pageIds: string[] | undefined;
     if (options && 'limit' in options) {
-      const updated = sql`extract(epoch from ${events.lastMaterialUpdateAt})`;
+      const updated =
+        sort === undefined
+          ? created
+          : sql`extract(epoch from ${events.lastMaterialUpdateAt})`;
       const rank =
         sort === FeedSort.ArticleCount
           ? count
@@ -153,7 +156,7 @@ export class EventsRepository {
             ? sql`coalesce((SELECT extract(epoch from max(${articles.publishedAt}))
           FROM ${eventArticles} JOIN ${articles} ON ${articles.id} = ${eventArticles.articleId}
           WHERE ${eventArticles.eventId} = ${events.id}), -1e20)`
-            : appeared;
+            : created;
       const cursor = options.cursor;
       const rows = await db
         .select({
@@ -196,7 +199,11 @@ export class EventsRepository {
                   WHERE score IS NOT NULL
                 )`
               : undefined,
-            sort === undefined && !pageIds ? appeared : undefined,
+            desc(
+              sort === undefined
+                ? events.firstSeenAt
+                : events.lastMaterialUpdateAt,
+            ),
           );
     if (pageIds) {
       const entriesById = new Map(entries.map((event) => [event.id, event]));
@@ -286,7 +293,7 @@ export class EventsRepository {
   private matchingTopics(
     userId: string,
     filterTopicId?: string,
-    projection: 'names' | 'ids' | 'scores' | 'matchedAt' = 'names',
+    projection: 'names' | 'ids' | 'scores' = 'names',
     notificationsOnly = false,
   ) {
     const db = this.database.db;
@@ -294,9 +301,6 @@ export class EventsRepository {
     return db
       .selectDistinct({
         value: sql<string>`${field}`.as('value'),
-        ...(projection === 'matchedAt'
-          ? { matchedAt: sql`${topicEvents.matchedAt}`.as('matched_at') }
-          : {}),
         ...(projection === 'scores'
           ? {
               score: sql<number | null>`(
@@ -380,7 +384,7 @@ export class EventsRepository {
     topicNames = sql<string[]>`ARRAY[]::text[]`,
     userId?: string,
     topicScores = sql<TopicScores>`'{}'::jsonb`,
-    appeared?: SQL,
+    eventOrder = desc(events.lastMaterialUpdateAt),
   ): Promise<FeedEvent[]> {
     const rows = await this.database.db
       .select({
@@ -416,12 +420,7 @@ export class EventsRepository {
       .leftJoin(eventArticles, eq(events.id, eventArticles.eventId))
       .leftJoin(articles, eq(eventArticles.articleId, articles.id))
       .where(condition)
-      .orderBy(
-        ...(appeared ? [desc(appeared)] : []),
-        desc(events.lastMaterialUpdateAt),
-        asc(events.id),
-        asc(articles.id),
-      );
+      .orderBy(eventOrder, asc(events.id), asc(articles.id));
 
     const grouped = new Map<string, FeedEvent>();
     for (const { event, article } of rows) {

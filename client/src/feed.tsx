@@ -1,9 +1,9 @@
 import {
   articleCountLabel,
   dateFormat,
+  formatEventDate,
   getEventDate,
   isHotEvent,
-  sortLabels,
 } from './feed-presentation';
 import { UiIcon } from './ui-icon';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -18,7 +18,6 @@ import {
   type FeedEvent,
   type FeedPage,
   type FeedSidebar,
-  type Sort,
   type Topic,
 } from './api';
 import { useSession } from './session';
@@ -34,10 +33,6 @@ type TopicSort = 'created' | 'events' | 'unread';
 function readFeedPreferences(key: string) {
   try {
     const saved = JSON.parse(localStorage.getItem(key) ?? 'null');
-    const sort: Sort =
-      saved?.sort === 'publishedAt' || saved?.sort === 'articleCount'
-        ? saved.sort
-        : 'updated';
     const topicSort: TopicSort =
       saved?.topicSort === 'events' || saved?.topicSort === 'unread'
         ? saved.topicSort
@@ -47,7 +42,6 @@ function readFeedPreferences(key: string) {
     const topicSearch =
       typeof saved?.topicSearch === 'string' ? saved.topicSearch : '';
     return {
-      sort,
       topicSort,
       topicId,
       topicSearch,
@@ -104,7 +98,7 @@ function EventCard({
           ))}
         </div>
         <time dateTime={new Date(eventDate).toISOString()}>
-          {dateFormat.format(eventDate)}
+          {formatEventDate(eventDate)}
         </time>
       </div>
       <EventHeading title={event.summaryShort?.trim() || event.title} />
@@ -167,7 +161,6 @@ export function Feed() {
   const [initialPreferences] = useState(() =>
     preferenceScope ? readFeedPreferences(preferencesKey) : undefined,
   );
-  const [sort, setSort] = useState<Sort>(initialPreferences?.sort ?? 'updated');
   const [hotOnly, setHotOnly] = useState(initialPreferences?.hotOnly ?? false);
   const [topicId, setTopicId] = useState<string | undefined>(
     initialPreferences?.topicId,
@@ -213,7 +206,7 @@ export function Feed() {
     try {
       localStorage.setItem(
         preferencesKey,
-        JSON.stringify({ sort, hotOnly, topicId, topicSort, topicSearch }),
+        JSON.stringify({ hotOnly, topicId, topicSort, topicSearch }),
       );
     } catch {
       // The feed remains usable when browser storage is disabled.
@@ -222,7 +215,6 @@ export function Feed() {
     preferenceScope,
     preferencesKey,
     restoringTopic,
-    sort,
     hotOnly,
     topicId,
     topicSort,
@@ -304,7 +296,7 @@ export function Feed() {
     };
   }, [apiFetch, revision]);
 
-  const feedKey = JSON.stringify([topicId, sort, hotOnly]);
+  const feedKey = JSON.stringify([topicId, hotOnly]);
   useEffect(() => {
     if (restoringTopic) return;
     const controller = new AbortController();
@@ -327,7 +319,6 @@ export function Feed() {
         const page = await getFeedPage(
           apiFetch,
           {
-            sort,
             topicId,
             hotOnly,
             cursor: append ? current?.nextCursor : null,
@@ -384,7 +375,7 @@ export function Feed() {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', refreshVisible);
     };
-  }, [apiFetch, feedKey, hotOnly, revision, restoringTopic, sort, topicId]);
+  }, [apiFetch, feedKey, hotOnly, revision, restoringTopic, topicId]);
 
   const currentPage =
     feedPage?.key === feedKey
@@ -429,7 +420,7 @@ export function Feed() {
             overflow: 'hidden',
           },
         ],
-        { duration: 300, easing: 'cubic-bezier(0.2, 0, 0, 1)' },
+        { duration: 600, easing: 'cubic-bezier(0.2, 0, 0, 1)' },
       );
     }
   }, [currentPage, feedKey, feedPage]);
@@ -674,23 +665,6 @@ export function Feed() {
                 />
                 <span>Только горячие</span>
               </label>
-              <div className="feed-sort select-control">
-                <span className="select-label" aria-hidden="true">
-                  {sortLabels[sort]}
-                </span>
-                <UiIcon name="chevron" />
-                <select
-                  aria-label="Сортировка событий"
-                  value={sort}
-                  onChange={(event) => setSort(event.target.value as Sort)}
-                >
-                  {Object.entries(sortLabels).map(([value, label]) => (
-                    <option key={value} value={value}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
-              </div>
               <button
                 className="icon-button"
                 title="Обновить ленту"

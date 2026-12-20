@@ -59,7 +59,7 @@ import { WorkerStatus } from './worker-status';
 import { useBackgroundNotifications } from './background-notifications';
 
 const eventGap = 10;
-const eventAnimationDuration = 300;
+const eventAnimationDuration = 600;
 const eventEntering = FadeIn.duration(eventAnimationDuration);
 const eventLayout = LinearTransition.duration(eventAnimationDuration);
 const FeedCellAnimationContext = createContext<ReadonlySet<string> | undefined>(
@@ -306,11 +306,7 @@ export function MobileFeed({
     const controller = new AbortController();
     setLoading(true);
     setError(undefined);
-    void getFeedPage(
-      apiFetch,
-      { topicId, cursor, sort: 'updated', hotOnly },
-      controller.signal,
-    )
+    void getFeedPage(apiFetch, { topicId, cursor, hotOnly }, controller.signal)
       .then(
         (result) => {
           if (controller.signal.aborted) return;

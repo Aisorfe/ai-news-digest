@@ -1,16 +1,21 @@
-import type { FeedEvent, Sort } from './api';
-
-export const sortLabels = {
-  updated: 'По появлению в ленте',
-  publishedAt: 'По дате публикации',
-  articleCount: 'По числу статей',
-} satisfies Record<Sort, string>;
+import type { FeedEvent } from './api';
 
 export const dateFormat = new Intl.DateTimeFormat('ru', {
   day: 'numeric',
   month: 'short',
   year: 'numeric',
 });
+const timeFormat = new Intl.DateTimeFormat('ru', {
+  hour: '2-digit',
+  minute: '2-digit',
+});
+
+export function formatEventDate(timestamp: number) {
+  const date = new Date(timestamp);
+  const isToday = date.toDateString() === new Date().toDateString();
+  return (isToday ? timeFormat : dateFormat).format(date);
+}
+
 export function articleCountLabel(count: number) {
   const lastDigit = count % 10;
   const lastTwoDigits = count % 100;
@@ -25,13 +30,5 @@ export function isHotEvent(event: FeedEvent) {
 }
 
 export function getEventDate(event: FeedEvent) {
-  const publication = event.articles.reduce<number | undefined>(
-    (latest, article) => {
-      if (!article.publishedAt) return latest;
-      const value = Date.parse(article.publishedAt);
-      return latest === undefined ? value : Math.max(latest, value);
-    },
-    undefined,
-  );
-  return publication ?? Date.parse(event.lastMaterialUpdateAt);
+  return Date.parse(event.firstSeenAt);
 }

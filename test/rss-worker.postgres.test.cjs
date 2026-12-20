@@ -305,7 +305,7 @@ test(
           const addEvent = async (title, day) =>
             (
               await pool.query(
-                "INSERT INTO events(title,facts,summary_short,summary_standard,summary_version,last_material_update_at) VALUES ($1,'{}',$2,$3,1,$4) RETURNING id",
+                "INSERT INTO events(title,facts,summary_short,summary_standard,summary_version,first_seen_at,last_material_update_at) VALUES ($1,'{}',$2,$3,1,$4,$4) RETURNING id",
                 [
                   title,
                   'Short ' + title,
@@ -495,9 +495,9 @@ test(
             const filtered = await feed('alice', normal);
             assert.equal(filtered.status, 200);
             assert.deepEqual(filtered.body, [aliceFeed.body[1]]);
-            // Matching an additional topic must not move an older event up the feed.
+            // A later topic match must not move an older event up the feed.
             await pool.query(
-              "UPDATE topic_events SET matched_at = CASE WHEN event_id = $1 AND topic_id = $3 THEN '2026-01-03T00:00:00Z'::timestamptz WHEN event_id = $2 THEN '2026-01-02T00:00:00Z'::timestamptz ELSE '2026-01-01T00:00:00Z'::timestamptz END",
+              "UPDATE topic_events SET matched_at = CASE WHEN event_id = $1 AND topic_id = $3 THEN '2026-01-03T00:00:00Z'::timestamptz WHEN event_id = $2 THEN '2026-01-02T00:00:00Z'::timestamptz ELSE '2026-01-03T00:00:00Z'::timestamptz END",
               [older, newer, normal],
             );
             assert.deepEqual(
@@ -508,8 +508,9 @@ test(
               (await feed('alice', critical)).body.map(({ id }) => id),
               [newer, older],
             );
-            const page = async (cursor) => {
+            const page = async (cursor, sort) => {
               const params = new URLSearchParams({ limit: '1' });
+              if (sort) params.set('sort', sort);
               if (cursor) params.set('cursor', cursor);
               const response = await request(
                 app,
@@ -527,6 +528,10 @@ test(
               [newer],
             );
             assert.ok(firstPage.nextCursor);
+            await pool.query(
+              "UPDATE events SET last_material_update_at = '2026-01-05T00:00:00Z' WHERE id = $1",
+              [newer],
+            );
             const secondPage = await page(firstPage.nextCursor);
             assert.deepEqual(
               secondPage.events.map(({ id }) => id),
@@ -570,6 +575,18 @@ test(
               ),
               [older, newer],
             );
+            for (const [sort, expected] of [
+              ['publishedAt', [newer, older]],
+              ['articleCount', [older, newer]],
+            ]) {
+              const first = await page(undefined, sort);
+              const second = await page(first.nextCursor, sort);
+              assert.deepEqual(
+                [...first.events, ...second.events].map(({ id }) => id),
+                expected,
+              );
+              assert.equal(second.nextCursor, null);
+            }
             await pool.query(
               "UPDATE events SET version=2, summary_version=2, last_material_update_at='2026-01-04T00:00:00Z' WHERE id=$1",
               [older],
@@ -580,7 +597,7 @@ test(
             );
             assert.deepEqual(
               (await feed('alice')).body.map(({ id }) => id),
-              [older, newer],
+              [newer, older],
             );
             await pool.query(
               'UPDATE topics SET criteria_version=2 WHERE id=$1',

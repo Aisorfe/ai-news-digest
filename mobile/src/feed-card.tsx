@@ -11,6 +11,7 @@ import type { FeedEvent } from '../../client/src/api';
 import {
   articleCountLabel,
   dateFormat,
+  formatEventDate,
   getEventDate,
   isHotEvent,
 } from '../../client/src/feed-presentation';
@@ -49,9 +50,7 @@ export function EventCard({
             );
           })}
         </View>
-        <Text style={styles.date}>
-          {dateFormat.format(getEventDate(event))}
-        </Text>
+        <Text style={styles.date}>{formatEventDate(getEventDate(event))}</Text>
       </View>
       <Text
         accessibilityRole="header"
