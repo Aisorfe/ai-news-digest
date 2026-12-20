@@ -130,3 +130,47 @@ test('handles non-HTML responses without article extraction', async () => {
   });
   assert.equal(result.classification, 'non_html');
 });
+
+test('publisher date prefers the original JSON-LD timestamp with its timezone', () => {
+  const result = inspect(`<script type="application/ld+json">
+    {"@graph":[{"@type":"NewsArticle","datePublished":"2024-05-01T10:00:00+03:00","dateModified":"2024-07-01"}]}
+    </script><meta property="article:published_time" content="2024-06-01T00:00:00Z">${article}`);
+  assert.deepEqual(result.publication, {
+    date: new Date('2024-05-01T07:00:00Z'),
+    dayOnly: false,
+  });
+});
+
+test('publisher date falls back to explicit publication metadata only', () => {
+  const invalid =
+    '<script type="application/ld+json">{"@type":"Article","datePublished":"2024-02-31"}</script>';
+  assert.equal(
+    inspect(
+      invalid +
+        '<meta property="article:modified_time" content="2024-01-01"><time datetime="2024-01-01"></time>' +
+        article,
+    ).publication,
+    undefined,
+  );
+  assert.deepEqual(
+    inspect(
+      invalid +
+        '<meta property="article:published_time" content="2024-01-01">' +
+        article,
+    ).publication,
+    { date: new Date('2024-01-01'), dayOnly: true },
+  );
+  assert.equal(
+    inspect(
+      '<meta property="article:published_time" content="2999-01-01">' + article,
+    ).publication,
+    undefined,
+  );
+  assert.equal(
+    inspect(
+      '<time itemprop="datePublished" datetime="2024-04-04T10:00:00Z"></time>' +
+        article,
+    ).publication.date.toISOString(),
+    '2024-04-04T10:00:00.000Z',
+  );
+});

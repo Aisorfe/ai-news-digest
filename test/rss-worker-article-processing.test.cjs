@@ -614,3 +614,60 @@ test('retrospective articles retain summaries without creating events and new di
   assert.equal(completed[0].occurredAt, occurredAt);
   await service.beforeApplicationShutdown();
 });
+
+test('publisher date is checked before summarization and passed to storage', async () => {
+  const fresh = new Date(Date.now() - 3600000);
+  const old = new Date('2020-05-01');
+  const today = new Date(new Date().toISOString().slice(0, 10));
+  for (const [publication, expected, stale] of [
+    [{ date: old, dayOnly: false }, old, true],
+    [{ date: old, dayOnly: true }, old, true],
+    [{ date: fresh, dayOnly: false }, fresh, false],
+    [{ date: today, dayOnly: true }, null, false],
+    [undefined, null, false],
+  ]) {
+    const rss = article('a');
+    const inputs = [];
+    const saves = [];
+    const service = new ArticleProcessingService(
+      new ConfigService({ RSS_ARTICLE_MAX_AGE_HOURS: 24 }),
+      {
+        claim: async () => [rss],
+        async finishWithoutText(value, status, reason) {
+          saves.push([value.publishedAt, status, reason]);
+          return true;
+        },
+      },
+      {
+        fetchArticle: async () => ({
+          articleTextPresent: true,
+          text: 'Body',
+          publication,
+        }),
+      },
+      {
+        async summarize(input) {
+          inputs.push(input.publishedAt);
+          return {
+            short: 'Short',
+            standard: 'Standard',
+            newsType: 'retrospective',
+            occurredAt: null,
+          };
+        },
+      },
+    );
+    await service.runOnce();
+    await service.beforeApplicationShutdown();
+    assert.deepEqual(inputs, stale ? [] : [expected ?? rss.publishedAt]);
+    assert.deepEqual(saves, [
+      [
+        expected ?? rss.publishedAt,
+        'skipped',
+        stale
+          ? 'publication_too_old'
+          : 'retrospective_without_recent_development',
+      ],
+    ]);
+  }
+});

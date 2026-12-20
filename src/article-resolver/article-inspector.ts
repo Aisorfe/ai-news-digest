@@ -143,6 +143,9 @@ export function inspectHtml(
       classification,
       articleTextPresent,
       pageTitle,
+      publication: articleTextPresent
+        ? publicationDate(document, structured, readable?.publishedTime)
+        : undefined,
       wordCount,
       textSource: wordCount ? (source as 'html' | 'json_ld') : null,
       text: extractedText,
@@ -151,6 +154,49 @@ export function inspectHtml(
     };
   } finally {
     dom.window.close();
+  }
+}
+
+function publicationDate(
+  document: Document,
+  structured: Record<string, unknown>[],
+  readableTime?: string | null,
+): ArticleInspection['publication'] {
+  const articles = structured.filter((item) =>
+    types(item).some((type) => /Article$|BlogPosting$/.test(type)),
+  );
+  // A graph can include related stories. Avoid picking an arbitrary one.
+  const candidates = [
+    articles.length === 1 ? articles[0].datePublished : undefined,
+    document
+      .querySelector(
+        'meta[property="article:published_time"], meta[name="article:published_time"]',
+      )
+      ?.getAttribute('content'),
+    document
+      .querySelector('meta[itemprop="datePublished"]')
+      ?.getAttribute('content'),
+    document
+      .querySelector('time[itemprop="datePublished"], article time.published')
+      ?.getAttribute('datetime'),
+    articles.length <= 1 ? readableTime : undefined,
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate !== 'string') continue;
+    const value = candidate.trim();
+    // Require a timezone for timestamps so the worker's local zone never decides freshness.
+    if (
+      !/^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2}))?$/i.test(
+        value,
+      )
+    )
+      continue;
+    const date = new Date(value);
+    if (!Number.isFinite(date.getTime()) || date.getTime() > Date.now())
+      continue;
+    const day = value.slice(0, 10);
+    if (new Date(day).toISOString().slice(0, 10) !== day) continue;
+    return { date, dayOnly: value.length === 10 };
   }
 }
 

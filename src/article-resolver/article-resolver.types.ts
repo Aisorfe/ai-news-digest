@@ -19,6 +19,7 @@ export interface ArticleInspection {
   status?: number;
   finalUrl?: string;
   pageTitle?: string;
+  publication?: { date: Date; dayOnly: boolean };
   wordCount?: number;
   textSource?: 'html' | 'json_ld' | null;
   text?: string;

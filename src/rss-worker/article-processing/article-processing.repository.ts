@@ -88,7 +88,8 @@ export class ArticleProcessingRepository {
     }>(sql`
       WITH completed AS (
         UPDATE articles
-        SET extracted_text = ${output.extractedText},
+        SET published_at = ${article.publishedAt?.toISOString() ?? null}::timestamptz,
+            extracted_text = ${output.extractedText},
             summary_standard = ${output.summaryStandard},
             summary_short = ${output.summaryShort},
             processing_status = 'processed',
@@ -159,7 +160,8 @@ export class ArticleProcessingRepository {
   ): Promise<boolean> {
     const result = await this.database.db.execute<{ id: string }>(sql`
       UPDATE articles
-      SET processing_status = ${status},
+      SET published_at = ${article.publishedAt?.toISOString() ?? null}::timestamptz,
+          processing_status = ${status},
           last_error = ${reason},
           extracted_text = COALESCE(${extractedText ?? null}, extracted_text),
           summary_standard = COALESCE(${summaries?.summaryStandard ?? null}, summary_standard),
