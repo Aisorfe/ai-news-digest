@@ -5,6 +5,10 @@ export const dateFormat = new Intl.DateTimeFormat('ru', {
   month: 'short',
   year: 'numeric',
 });
+const eventDateFormat = new Intl.DateTimeFormat('ru', {
+  day: 'numeric',
+  month: 'short',
+});
 const timeFormat = new Intl.DateTimeFormat('ru', {
   hour: '2-digit',
   minute: '2-digit',
@@ -13,7 +17,7 @@ const timeFormat = new Intl.DateTimeFormat('ru', {
 export function formatEventDate(timestamp: number) {
   const date = new Date(timestamp);
   const isToday = date.toDateString() === new Date().toDateString();
-  return (isToday ? timeFormat : dateFormat).format(date);
+  return (isToday ? timeFormat : eventDateFormat).format(date);
 }
 
 export function articleCountLabel(count: number) {

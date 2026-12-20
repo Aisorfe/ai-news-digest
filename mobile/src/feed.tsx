@@ -28,7 +28,11 @@ import {
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from 'react-native';
-import Reanimated, { FadeIn, LinearTransition } from 'react-native-reanimated';
+import Reanimated, {
+  Easing as ReanimatedEasing,
+  FadeIn,
+  LinearTransition,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   appendFeedPage,
@@ -60,8 +64,13 @@ import { useBackgroundNotifications } from './background-notifications';
 
 const eventGap = 10;
 const eventAnimationDuration = 600;
-const eventEntering = FadeIn.duration(eventAnimationDuration);
-const eventLayout = LinearTransition.duration(eventAnimationDuration);
+const eventAnimationEasing = ReanimatedEasing.bezier(0.2, 0, 0, 1);
+const eventEntering = FadeIn.duration(eventAnimationDuration).easing(
+  eventAnimationEasing,
+);
+const eventLayout = LinearTransition.duration(eventAnimationDuration).easing(
+  eventAnimationEasing,
+);
 const FeedCellAnimationContext = createContext<ReadonlySet<string> | undefined>(
   undefined,
 );
