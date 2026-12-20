@@ -259,7 +259,7 @@ export function validateRanking(
       !('score' in entry) ||
       typeof entry.score !== 'number' ||
       !Number.isInteger(entry.score) ||
-      entry.score < 1 ||
+      entry.score < 0 ||
       entry.score > 10
     ) {
       throw new Error('Invalid headline ranking score');

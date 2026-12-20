@@ -76,11 +76,11 @@ test('article ranking validates one integer score per ID in input order', () => 
     validateRanking(
       [
         { id: 'a1', score: 6 },
-        { id: 'a2', score: 5 },
+        { id: 'a2', score: 0 },
       ],
       ids,
     ),
-    [6, 5],
+    [6, 0],
   );
   for (const result of [
     [],
@@ -89,7 +89,7 @@ test('article ranking validates one integer score per ID in input order', () => 
       { id: 'a2', score: 5 },
       { id: 'a1', score: 6 },
     ],
-    ...[0, 11, 6.5, '6'].map((score) => [
+    ...[-1, 11, 6.5, '6'].map((score) => [
       { id: 'a1', score },
       { id: 'a2', score: 5 },
     ]),

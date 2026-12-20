@@ -110,6 +110,7 @@ test(
         '0011_topic_min_article_score.sql',
         '0013_left_captain_britain.sql',
         '0014_strong_hellcat.sql',
+        '0015_zero_article_ranking_score.sql',
       ]) {
         await pool.query(
           readFileSync(

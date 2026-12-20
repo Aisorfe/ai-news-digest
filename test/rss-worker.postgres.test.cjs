@@ -198,6 +198,7 @@ test(
         '0012_polite_hulk.sql',
         '0013_left_captain_britain.sql',
         '0014_strong_hellcat.sql',
+        '0015_zero_article_ranking_score.sql',
       ]) {
         await pool.query(
           readFileSync(
@@ -1044,7 +1045,7 @@ test(
             exclude: ['Routine speculation'],
           };
           await pool.query(
-            'UPDATE topics SET match_criteria = $1 WHERE id = $2',
+            'UPDATE topics SET match_criteria = $1, min_article_score = 1 WHERE id = $2',
             [matchCriteria, first],
           );
           const query = await addQuery(
@@ -1103,7 +1104,7 @@ test(
               });
               const scores = headlines.map(({ id, title }) => ({
                 id,
-                score: title === 'Selected' ? 6 : 5,
+                score: title === 'Selected' ? 6 : 0,
               }));
               return {
                 model: 'test-model',
@@ -1199,9 +1200,10 @@ test(
           });
           assert.equal((await feed.listFeed(firstUser)).length, 0);
           await topicsRepository.updateSettings(firstUser, first, {
-            minArticleScore: 6,
+            minArticleScore: 1,
           });
           assert.equal((await feed.listFeed(firstUser)).length, 1);
+          assert.deepEqual(await processing.claim(10, 300000, true), []);
           await pool.query('DELETE FROM topic_events WHERE topic_id = $1', [
             first,
           ]);

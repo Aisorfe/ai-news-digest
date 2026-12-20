@@ -241,7 +241,11 @@ export const topicArticleRankings = pgTable(
   (t) => [
     check(
       'topic_article_rankings_score_check',
-      sql`${t.score} BETWEEN 1 AND 10`,
+      sql`${t.score} BETWEEN 0 AND 10`,
+    ),
+    check(
+      'topic_article_rankings_zero_score_check',
+      sql`${t.score} <> 0 OR NOT ${t.selected}`,
     ),
     primaryKey({ columns: [t.topicId, t.articleId] }),
     index('topic_article_rankings_selected_article_idx')
