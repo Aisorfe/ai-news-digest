@@ -6,7 +6,7 @@ import {
   sortLabels,
 } from './feed-presentation';
 import { UiIcon } from './ui-icon';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   appendFeedPage,
   FEED_PAGE_SIZE,
@@ -190,7 +190,15 @@ export function Feed() {
   const [topicsError, setTopicsError] = useState(false);
   const [revision, setRevision] = useState(0);
   const [topicRevision, setTopicRevision] = useState(0);
-  const [feedPage, setFeedPage] = useState<{ key: string; page: FeedPage }>();
+  const [feedPage, setFeedPage] = useState<{
+    key: string;
+    page: FeedPage;
+    refresh: boolean;
+  }>();
+  const eventList = useRef<HTMLElement>(null);
+  const displayedPage = useRef<{ key: string; page: FeedPage } | undefined>(
+    undefined,
+  );
   const cachedPages = useRef(new Map<string, FeedPage>());
   const nextPageRequest = useRef<() => void>(() => undefined);
   const nextPageMarker = useRef<HTMLDivElement>(null);
@@ -345,7 +353,7 @@ export function Feed() {
           const oldestKey = cachedPages.current.keys().next().value;
           if (oldestKey !== undefined) cachedPages.current.delete(oldestKey);
         }
-        setFeedPage({ key: feedKey, page: current });
+        setFeedPage({ key: feedKey, page: current, refresh: !append });
         setError(undefined);
       } catch (cause) {
         if (controller.signal.aborted) return;
@@ -382,6 +390,49 @@ export function Feed() {
     feedPage?.key === feedKey
       ? feedPage.page
       : cachedPages.current.get(feedKey);
+  useLayoutEffect(() => {
+    const previous = displayedPage.current;
+    displayedPage.current = currentPage
+      ? { key: feedKey, page: currentPage }
+      : undefined;
+    if (
+      !currentPage ||
+      previous?.key !== feedKey ||
+      previous.page === currentPage ||
+      feedPage?.page !== currentPage ||
+      !feedPage.refresh ||
+      document.visibilityState !== 'visible' ||
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    )
+      return;
+
+    const list = eventList.current;
+    if (!list) return;
+    const gap = getComputedStyle(list).rowGap;
+    const known = new Set(previous.page.events.map(({ id }) => id));
+    for (const element of list.querySelectorAll<HTMLElement>(
+      ':scope > [data-event-id]',
+    )) {
+      if (known.has(element.dataset.eventId ?? '')) continue;
+      element.animate(
+        [
+          {
+            height: '0px',
+            marginBlockEnd: element.nextElementSibling ? `-${gap}` : '0px',
+            opacity: 0,
+            overflow: 'hidden',
+          },
+          {
+            height: `${element.scrollHeight}px`,
+            marginBlockEnd: '0px',
+            opacity: 1,
+            overflow: 'hidden',
+          },
+        ],
+        { duration: 300, easing: 'cubic-bezier(0.2, 0, 0, 1)' },
+      );
+    }
+  }, [currentPage, feedKey, feedPage]);
   const hasNextPage = !!currentPage?.nextCursor;
   useEffect(() => {
     const marker = nextPageMarker.current;
@@ -663,6 +714,7 @@ export function Feed() {
           </div>
 
           <section
+            ref={eventList}
             aria-label="События"
             aria-busy={loading}
             className="event-list"
@@ -699,17 +751,22 @@ export function Feed() {
               </div>
             ) : (
               visibleEvents.map((event) => (
-                <EventCard
+                <div
                   key={event.id}
-                  event={event}
-                  unread={
-                    event.readAt == null &&
-                    !sidebarReadIds.has(event.id) &&
-                    !optimisticReads.has(event.id)
-                  }
-                  scope={feedKey}
-                  markRead={markRead}
-                />
+                  data-event-id={event.id}
+                  className="event-row"
+                >
+                  <EventCard
+                    event={event}
+                    unread={
+                      event.readAt == null &&
+                      !sidebarReadIds.has(event.id) &&
+                      !optimisticReads.has(event.id)
+                    }
+                    scope={feedKey}
+                    markRead={markRead}
+                  />
+                </div>
               ))
             )}
             {hasNextPage && (

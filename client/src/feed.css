@@ -232,6 +232,10 @@ body {
   gap: 14px;
 }
 
+.event-row {
+  min-width: 0;
+}
+
 .event-card {
   min-width: 0;
   padding: 21px 23px;

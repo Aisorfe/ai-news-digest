@@ -1,9 +1,12 @@
 import {
+  createContext,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
   useState,
+  type ComponentProps,
   type ReactNode,
 } from 'react';
 import {
@@ -21,9 +24,11 @@ import {
   Text,
   useWindowDimensions,
   View,
+  type FlatListProps,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from 'react-native';
+import Reanimated, { FadeIn, LinearTransition } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   appendFeedPage,
@@ -54,6 +59,27 @@ import { WorkerStatus } from './worker-status';
 import { useBackgroundNotifications } from './background-notifications';
 
 const eventGap = 10;
+const eventAnimationDuration = 300;
+const eventEntering = FadeIn.duration(eventAnimationDuration);
+const eventLayout = LinearTransition.duration(eventAnimationDuration);
+const FeedCellAnimationContext = createContext<ReadonlySet<string> | undefined>(
+  undefined,
+);
+
+type FeedCellProps = ComponentProps<
+  NonNullable<FlatListProps<FeedEvent>['CellRendererComponent']>
+>;
+
+function FeedCell({ item, cellKey, index, ...viewProps }: FeedCellProps) {
+  const enteringIds = useContext(FeedCellAnimationContext);
+  return (
+    <Reanimated.View
+      {...viewProps}
+      entering={enteringIds?.has(item.id) ? eventEntering : undefined}
+      layout={enteringIds?.size ? eventLayout : undefined}
+    />
+  );
+}
 
 export function MobileFeed({
   apiFetch,
@@ -105,8 +131,24 @@ export function MobileFeed({
   const [loadedPage, setLoadedPage] = useState<{
     key: string;
     page: FeedPage;
+    enteringIds?: ReadonlySet<string>;
   }>();
   const page = loadedPage?.key === feedKey ? loadedPage.page : undefined;
+  const enteringIds =
+    !reduceMotion && appActive && loadedPage?.key === feedKey
+      ? loadedPage.enteringIds
+      : undefined;
+  useEffect(() => {
+    if (!loadedPage?.enteringIds?.size) return;
+    const timer = setTimeout(() => {
+      setLoadedPage((current) =>
+        current === loadedPage
+          ? { ...current, enteringIds: undefined }
+          : current,
+      );
+    }, eventAnimationDuration + 100);
+    return () => clearTimeout(timer);
+  }, [loadedPage]);
   const [cursor, setCursor] = useState<string>();
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -276,13 +318,22 @@ export function MobileFeed({
             const previous = loaded?.key === feedKey ? loaded.page : undefined;
             if (previous && cursor)
               return { key: feedKey, page: appendFeedPage(previous, result) };
-            if (
+            const known = new Set(previous?.events.map(({ id }) => id));
+            const enteringIds =
+              previous && !cursor
+                ? new Set(
+                    result.events
+                      .filter(({ id }) => !known.has(id))
+                      .map(({ id }) => id),
+                  )
+                : undefined;
+            const page =
               result.nextCursor &&
               previous &&
               previous.events.length > FEED_PAGE_SIZE
-            )
-              return { key: feedKey, page: appendFeedPage(result, previous) };
-            return { key: feedKey, page: result };
+                ? appendFeedPage(result, previous)
+                : result;
+            return { key: feedKey, page, enteringIds };
           });
         },
         (cause: unknown) => {
@@ -655,105 +706,108 @@ export function MobileFeed({
             </View>
           </View>
         </Animated.View>
-        <Animated.FlatList
-          key={feedKey}
-          ref={listRef}
-          viewabilityConfigCallbackPairs={readViewabilityPairs}
-          accessibilityElementsHidden={topicsOpen}
-          style={styles.list}
-          contentContainerStyle={{
-            paddingTop: headerHeight,
-            paddingBottom: bottom + 12,
-          }}
-          contentInsetAdjustmentBehavior="never"
-          scrollIndicatorInsets={{
-            top: headerHidden ? 0 : headerHeight,
-            bottom,
-          }}
-          data={page?.events ?? []}
-          keyExtractor={({ id }) => id}
-          renderItem={({ item }) => (
-            <View style={styles.event}>
-              <EventCard event={item} unread={!readIds.has(item.id)} />
-            </View>
-          )}
-          ItemSeparatorComponent={() => <View style={styles.separator} />}
-          ListHeaderComponent={feedHeader}
-          onEndReached={loadNextPage}
-          onEndReachedThreshold={0.25}
-          alwaysBounceVertical
-          onScrollBeginDrag={() => setProfileMenuTop(undefined)}
-          onScroll={Animated.event(
-            [{ nativeEvent: { contentOffset: { y: scrollY } } }],
-            { useNativeDriver: true, listener: updateHeaderOnScroll },
-          )}
-          scrollEventThrottle={16}
-          refreshControl={
-            <RefreshControl
-              progressViewOffset={headerHeight}
-              tintColor="transparent"
-              onRefresh={() => {
-                setRefreshing(true);
-                refresh();
-              }}
-              refreshing={refreshing}
-            />
-          }
-          ListEmptyComponent={
-            selectedTopic && topicGenerationPending(selectedTopic) ? (
-              <View style={styles.empty}>
-                <Text style={styles.text}>Настраиваем поиск…</Text>
-              </View>
-            ) : selectedTopic?.generationStatus === 'failed' ? (
-              <View style={styles.empty}>
-                <Text style={styles.text}>Не удалось настроить поиск</Text>
-                <Text
-                  style={styles.green}
-                  onPress={() => void retryGeneration(selectedTopic.id)}
-                >
-                  Повторить
-                </Text>
-              </View>
-            ) : error ? null : loading ? (
-              <View
-                style={[styles.event, styles.skeletonList]}
-                accessible
-                accessibilityLabel="Загрузка событий"
-                accessibilityState={{ busy: true }}
-              >
-                {Array.from({ length: skeletonCount }, (_, index) => (
-                  <EventCardSkeleton key={index} />
-                ))}
-              </View>
-            ) : (
-              <View style={styles.empty}>
-                <Text style={styles.text}>
-                  {hotOnly
-                    ? 'Горячих событий пока нет'
-                    : topicId
-                      ? 'По этой теме пока нет событий'
-                      : 'В ленте пока нет событий'}
-                </Text>
-              </View>
-            )
-          }
-          ListFooterComponent={
-            error ? (
+        <FeedCellAnimationContext.Provider value={enteringIds}>
+          <Animated.FlatList
+            key={feedKey}
+            ref={listRef}
+            CellRendererComponent={FeedCell}
+            viewabilityConfigCallbackPairs={readViewabilityPairs}
+            accessibilityElementsHidden={topicsOpen}
+            style={styles.list}
+            contentContainerStyle={{
+              paddingTop: headerHeight,
+              paddingBottom: bottom + 12,
+            }}
+            contentInsetAdjustmentBehavior="never"
+            scrollIndicatorInsets={{
+              top: headerHidden ? 0 : headerHeight,
+              bottom,
+            }}
+            data={page?.events ?? []}
+            keyExtractor={({ id }) => id}
+            renderItem={({ item }) => (
               <View style={styles.event}>
-                <Text style={styles.error}>{error}</Text>
-                <Pressable
-                  style={styles.action}
-                  accessibilityRole="button"
-                  onPress={() => setPageAttempt((value) => value + 1)}
-                >
-                  <Text style={styles.text}>Повторить</Text>
-                </Pressable>
+                <EventCard event={item} unread={!readIds.has(item.id)} />
               </View>
-            ) : loading && cursor ? (
-              <ActivityIndicator />
-            ) : null
-          }
-        />
+            )}
+            ItemSeparatorComponent={() => <View style={styles.separator} />}
+            ListHeaderComponent={feedHeader}
+            onEndReached={loadNextPage}
+            onEndReachedThreshold={0.25}
+            alwaysBounceVertical
+            onScrollBeginDrag={() => setProfileMenuTop(undefined)}
+            onScroll={Animated.event(
+              [{ nativeEvent: { contentOffset: { y: scrollY } } }],
+              { useNativeDriver: true, listener: updateHeaderOnScroll },
+            )}
+            scrollEventThrottle={16}
+            refreshControl={
+              <RefreshControl
+                progressViewOffset={headerHeight}
+                tintColor="transparent"
+                onRefresh={() => {
+                  setRefreshing(true);
+                  refresh();
+                }}
+                refreshing={refreshing}
+              />
+            }
+            ListEmptyComponent={
+              selectedTopic && topicGenerationPending(selectedTopic) ? (
+                <View style={styles.empty}>
+                  <Text style={styles.text}>Настраиваем поиск…</Text>
+                </View>
+              ) : selectedTopic?.generationStatus === 'failed' ? (
+                <View style={styles.empty}>
+                  <Text style={styles.text}>Не удалось настроить поиск</Text>
+                  <Text
+                    style={styles.green}
+                    onPress={() => void retryGeneration(selectedTopic.id)}
+                  >
+                    Повторить
+                  </Text>
+                </View>
+              ) : error ? null : loading ? (
+                <View
+                  style={[styles.event, styles.skeletonList]}
+                  accessible
+                  accessibilityLabel="Загрузка событий"
+                  accessibilityState={{ busy: true }}
+                >
+                  {Array.from({ length: skeletonCount }, (_, index) => (
+                    <EventCardSkeleton key={index} />
+                  ))}
+                </View>
+              ) : (
+                <View style={styles.empty}>
+                  <Text style={styles.text}>
+                    {hotOnly
+                      ? 'Горячих событий пока нет'
+                      : topicId
+                        ? 'По этой теме пока нет событий'
+                        : 'В ленте пока нет событий'}
+                  </Text>
+                </View>
+              )
+            }
+            ListFooterComponent={
+              error ? (
+                <View style={styles.event}>
+                  <Text style={styles.error}>{error}</Text>
+                  <Pressable
+                    style={styles.action}
+                    accessibilityRole="button"
+                    onPress={() => setPageAttempt((value) => value + 1)}
+                  >
+                    <Text style={styles.text}>Повторить</Text>
+                  </Pressable>
+                </View>
+              ) : loading && cursor ? (
+                <ActivityIndicator />
+              ) : null
+            }
+          />
+        </FeedCellAnimationContext.Provider>
         <PullIndicator
           scrollY={scrollY}
           top={headerHeight}
