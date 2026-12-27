@@ -199,6 +199,7 @@ test(
         '0013_left_captain_britain.sql',
         '0014_strong_hellcat.sql',
         '0015_zero_article_ranking_score.sql',
+        '0016_article_ranking_metadata.sql',
       ]) {
         await pool.query(
           readFileSync(
@@ -972,6 +973,10 @@ test(
         async () => {
           await reset();
           const topic = await addTopic('streaming');
+          await pool.query(
+            'UPDATE topics SET criteria_version = 3 WHERE id = $1',
+            [topic],
+          );
           const firstQuery = await addQuery('first-batch');
           const secondQuery = await addQuery('second-batch');
           await link(firstQuery, topic);
@@ -1037,15 +1042,17 @@ test(
           assert.equal(await ranking.rankNextTopic(), true);
           assert.equal(await ranking.rankNextTopic(), false);
           assert.deepEqual(batches, [['first'], ['second']]);
-          assert.equal(
-            (
-              await pool.query(
-                'SELECT count(*)::int AS count FROM topic_article_rankings WHERE topic_id = $1 AND selected',
-                [topic],
-              )
-            ).rows[0].count,
-            2,
+          const { rows } = await pool.query(
+            'SELECT source, criteria_version, scored_at, selected FROM topic_article_rankings WHERE topic_id = $1',
+            [topic],
           );
+          assert.equal(rows.length, 2);
+          for (const row of rows) {
+            assert.equal(row.source, 'llm');
+            assert.equal(row.criteria_version, 3);
+            assert.ok(row.scored_at instanceof Date);
+            assert.equal(row.selected, true);
+          }
         },
       );
 

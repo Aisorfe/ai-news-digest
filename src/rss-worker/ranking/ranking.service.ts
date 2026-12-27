@@ -155,7 +155,9 @@ export class RankingService implements OnModuleInit, BeforeApplicationShutdown {
         const newCount = candidates.length;
         let scores: number[] = [];
         let outcome = 'success';
-        let source = this.local ? 'local' : 'llm';
+        let source: NonNullable<
+          typeof topicArticleRankings.$inferInsert.source
+        > = this.local ? 'local' : 'llm';
         if (newCount) {
           try {
             const localScores = await this.local?.rank(
@@ -187,6 +189,9 @@ export class RankingService implements OnModuleInit, BeforeApplicationShutdown {
                   topicId: topic.id,
                   articleId: id,
                   score: scores[index],
+                  source,
+                  criteriaVersion: topic.criteriaVersion,
+                  scoredAt: sql`statement_timestamp()`,
                   selected: scores[index] >= topic.minArticleScore,
                 })),
               )
@@ -197,6 +202,9 @@ export class RankingService implements OnModuleInit, BeforeApplicationShutdown {
                 ],
                 set: {
                   score: sql`excluded.score`,
+                  source: sql`excluded.source`,
+                  criteriaVersion: sql`excluded.criteria_version`,
+                  scoredAt: sql`excluded.scored_at`,
                   selected: sql`excluded.selected`,
                 },
               });

@@ -236,6 +236,9 @@ export const topicArticleRankings = pgTable(
       .notNull()
       .references(() => articles.id, { onDelete: 'cascade' }),
     score: smallint('score'),
+    source: text('source', { enum: ['llm', 'llm_fallback', 'local'] }),
+    criteriaVersion: integer('criteria_version'),
+    scoredAt: timestamptz('scored_at'),
     selected: boolean('selected').notNull(),
   },
   (t) => [
@@ -246,6 +249,17 @@ export const topicArticleRankings = pgTable(
     check(
       'topic_article_rankings_zero_score_check',
       sql`${t.score} <> 0 OR NOT ${t.selected}`,
+    ),
+    check(
+      'topic_article_rankings_score_metadata_check',
+      sql`(
+        ${t.source} IS NULL AND ${t.criteriaVersion} IS NULL AND ${t.scoredAt} IS NULL
+      ) OR (
+        ${t.score} IS NOT NULL AND ${t.source} IS NOT NULL
+        AND ${t.source} IN ('llm', 'llm_fallback', 'local')
+        AND ${t.criteriaVersion} IS NOT NULL AND ${t.criteriaVersion} > 0
+        AND ${t.scoredAt} IS NOT NULL
+      )`,
     ),
     primaryKey({ columns: [t.topicId, t.articleId] }),
     index('topic_article_rankings_selected_article_idx')
