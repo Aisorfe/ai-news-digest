@@ -6,6 +6,7 @@ import {
   isHotEvent,
 } from './feed-presentation';
 import { UiIcon } from './ui-icon';
+import { useFeedFavicon } from './feed-favicon';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   appendFeedPage,
@@ -198,6 +199,11 @@ export function Feed() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreError, setMoreError] = useState(false);
   const [sidebar, setSidebar] = useState<FeedSidebar>();
+  const allEventsCount = sidebar?.total ?? 0;
+  const hasUnreadEvents = sidebar?.events.some(
+    ({ id, readAt }) => readAt == null && !optimisticReads.has(id),
+  );
+  useFeedFavicon(hasUnreadEvents ?? false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
 
@@ -274,7 +280,7 @@ export function Feed() {
     const controller = new AbortController();
     let inFlight = false;
     async function refreshIndex() {
-      if (inFlight || document.visibilityState !== 'visible') return;
+      if (inFlight) return;
       inFlight = true;
       try {
         const index = await getFeedSidebar(apiFetch, controller.signal);
@@ -563,7 +569,7 @@ export function Feed() {
               onClick={() => selectTopic(undefined)}
             >
               <span className="topic-menu-item">
-                Все события <span>{sidebar?.total ?? 0}</span>
+                Все события <span>{allEventsCount}</span>
               </span>
             </button>
             {sortedTopics.map(({ id, text, generationStatus }) => (
