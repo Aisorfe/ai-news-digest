@@ -46,6 +46,10 @@ pnpm format:check
 pnpm build
 ```
 
+# Адрес VDS
+
+`ubuntu@82.47.160.188`
+
 ## Правила 
 
 - Не трогай файл `README.md`.
