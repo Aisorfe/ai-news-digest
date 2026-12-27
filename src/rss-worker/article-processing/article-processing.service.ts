@@ -225,7 +225,7 @@ export class ArticleProcessingService implements BeforeApplicationShutdown {
             matches,
           });
           const matchedEventId = matches.length
-            ? await this.eventMatcher.match(standard, matches)
+            ? await this.eventMatcher.match(standard, matches, occurredAt)
             : null;
           completion = await this.repository.complete(
             article,
@@ -248,7 +248,11 @@ export class ArticleProcessingService implements BeforeApplicationShutdown {
                 ? 'new_event'
                 : 'existing_event',
             eventId: completion.eventId,
-            reason: matches.length ? 'llm_result' : 'no_candidates',
+            reason: !matches.length
+              ? 'no_candidates'
+              : this.eventMatcher.mode === 'local'
+                ? 'local_result'
+                : 'llm_result',
             saved: completion.saved,
           });
         } finally {

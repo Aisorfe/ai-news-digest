@@ -1,6 +1,12 @@
 import { ConfigService } from '@nestjs/config';
 import { readRouterAiConfig } from '../../llm/routerai.config';
 
+export function readArticleEventMatcherMode(value: unknown = 'llm') {
+  if (value !== 'llm' && value !== 'local')
+    throw new Error('ARTICLE_EVENT_MATCHER must be llm or local');
+  return value;
+}
+
 export function readArticleEventConfig(
   config: Record<string, unknown>,
   requireApiKey = true,
@@ -16,6 +22,9 @@ export function readArticleEventConfig(
     ROUTERAI_MODEL: routerai.model,
     ROUTERAI_TIMEOUT_MS: routerai.timeoutMs,
     ARTICLE_LLM_MAX_CHARS: maxChars,
+    ARTICLE_EVENT_MATCHER: readArticleEventMatcherMode(
+      config.ARTICLE_EVENT_MATCHER,
+    ),
   };
 }
 
