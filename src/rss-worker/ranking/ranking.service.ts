@@ -1,4 +1,9 @@
-import { BeforeApplicationShutdown, Injectable, Logger } from '@nestjs/common';
+import {
+  BeforeApplicationShutdown,
+  Injectable,
+  Logger,
+  OnModuleInit,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
   and,
@@ -24,14 +29,16 @@ import {
 } from '../../database/schema';
 import { RouterAiLlmClient } from '../../llm/routerai-llm.client';
 import { trackLlmCall } from '../../llm/llm-usage';
+import { LocalRankingClient } from './local-ranking.client';
 import { ARTICLE_RANKING_PROMPT } from './ranking.prompt';
 import { rssWorkerSettings } from '../rss-worker.config';
 
 @Injectable()
-export class RankingService implements BeforeApplicationShutdown {
+export class RankingService implements OnModuleInit, BeforeApplicationShutdown {
   private readonly logger = new Logger(RankingService.name);
   private readonly settings;
   private readonly client;
+  private readonly local?: LocalRankingClient;
   private readonly abort = new AbortController();
   private loop?: Promise<void>;
 
@@ -41,6 +48,15 @@ export class RankingService implements BeforeApplicationShutdown {
   ) {
     this.settings = rssWorkerSettings(config);
     this.client = new RouterAiLlmClient(config);
+    if (
+      this.settings.RSS_ARTICLE_RANKING_ENABLED &&
+      this.settings.RSS_ARTICLE_RANKING_MODE === 'local'
+    )
+      this.local = new LocalRankingClient(config);
+  }
+
+  async onModuleInit() {
+    await this.local?.start();
   }
 
   run() {
@@ -107,6 +123,7 @@ export class RankingService implements BeforeApplicationShutdown {
             text: topics.topicText,
             matchCriteria: topics.matchCriteria,
             minArticleScore: topics.minArticleScore,
+            criteriaVersion: topics.criteriaVersion,
           })
           .from(topics)
           .where(
@@ -138,40 +155,28 @@ export class RankingService implements BeforeApplicationShutdown {
         const newCount = candidates.length;
         let scores: number[] = [];
         let outcome = 'success';
+        let source = this.local ? 'local' : 'llm';
         if (newCount) {
-          const headlines = candidates.map(({ title }, index) => ({
-            id: `a${index + 1}`,
-            title,
-          }));
-          const promptFields = {
-            topic: topic.text,
-            match_criteria_json: JSON.stringify(topic.matchCriteria),
-            headlines_json: JSON.stringify(headlines),
-          };
-          const prompt = ARTICLE_RANKING_PROMPT.replace(
-            /\{\{(topic|match_criteria_json|headlines_json)\}\}/g,
-            (_, field: keyof typeof promptFields) => promptFields[field],
-          );
           try {
-            scores = await trackLlmCall(
-              this.logger,
-              tx,
-              'ranking',
-              async (onCompletion) => {
-                const completion = await this.client.complete({
-                  signal: this.abort.signal,
-                  reasoningEffort: 'none',
-                  messages: [{ role: 'user', content: prompt }],
-                });
-                onCompletion(completion);
-                return validateRanking(
-                  JSON.parse(completion.content),
-                  headlines.map(({ id }) => id),
-                );
-              },
+            const localScores = await this.local?.rank(
+              topic.id,
+              topic.criteriaVersion,
+              candidates.map(({ title }) => title),
             );
-          } catch {
             if (this.abort.signal.aborted) return false;
+            if (localScores) {
+              scores = localScores;
+            } else {
+              source = this.local ? 'llm_fallback' : 'llm';
+              scores = await this.rankWithLlm(tx, topic, candidates);
+            }
+          } catch (error) {
+            if (this.abort.signal.aborted) return false;
+            if (source === 'local')
+              this.logger.warn({
+                event: 'local_ranking_failed',
+                error: error instanceof Error ? error.message : 'Unknown error',
+              });
             outcome = 'failed';
           }
           if (outcome === 'success') {
@@ -226,6 +231,7 @@ export class RankingService implements BeforeApplicationShutdown {
               hasSummary && scores[index] >= topic.minArticleScore,
           ).length,
           outcome,
+          source,
         };
       })
       .then((result) => {
@@ -235,8 +241,41 @@ export class RankingService implements BeforeApplicationShutdown {
       });
   }
 
+  private rankWithLlm(
+    tx: Parameters<Parameters<DatabaseService['db']['transaction']>[0]>[0],
+    topic: { text: string; matchCriteria: Record<string, unknown> },
+    candidates: readonly { title: string }[],
+  ) {
+    const headlines = candidates.map(({ title }, index) => ({
+      id: `a${index + 1}`,
+      title,
+    }));
+    const promptFields = {
+      topic: topic.text,
+      match_criteria_json: JSON.stringify(topic.matchCriteria),
+      headlines_json: JSON.stringify(headlines),
+    };
+    const prompt = ARTICLE_RANKING_PROMPT.replace(
+      /\{\{(topic|match_criteria_json|headlines_json)\}\}/g,
+      (_, field: keyof typeof promptFields) => promptFields[field],
+    );
+    return trackLlmCall(this.logger, tx, 'ranking', async (onCompletion) => {
+      const completion = await this.client.complete({
+        signal: this.abort.signal,
+        reasoningEffort: 'none',
+        messages: [{ role: 'user', content: prompt }],
+      });
+      onCompletion(completion);
+      return validateRanking(
+        JSON.parse(completion.content),
+        headlines.map(({ id }) => id),
+      );
+    });
+  }
+
   async beforeApplicationShutdown() {
     this.abort.abort();
+    this.local?.stop();
     await this.loop;
   }
 }

@@ -8,6 +8,8 @@
 !tsconfig.build.json
 !src/
 !src/**
+src/models/article-ranking-encoder/
+src/models/__pycache__/
 !scripts/
 !scripts/migrate.cjs
 !drizzle/

@@ -26,6 +26,24 @@ USER node
 EXPOSE 3000
 CMD ["node", "dist/main.js"]
 
+FROM backend AS worker-llm
+
+FROM worker-llm AS worker-local
+USER root
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates python3-venv \
+    && rm -rf /var/lib/apt/lists/* \
+    && python3 -m venv /opt/ranking
+COPY src/models/article-ranking-requirements.txt /tmp/article-ranking-requirements.txt
+RUN /opt/ranking/bin/pip install --no-cache-dir -r /tmp/article-ranking-requirements.txt
+COPY --chown=node:node --chmod=0644 src/models/article_ranking_runtime.py src/models/article_ranking_features.py src/models/article-ranking-embeddings-model.npz ./src/models/
+ENV RSS_ARTICLE_RANKING_PYTHON=/opt/ranking/bin/python
+ENV RSS_ARTICLE_RANKING_ENCODER_DIR=/app/src/models/article-ranking-encoder
+RUN /opt/ranking/bin/python -B src/models/article_ranking_runtime.py \
+    --encoder-dir "$RSS_ARTICLE_RANKING_ENCODER_DIR" --download-encoder
+RUN chmod 0755 /app/src /app/src/models
+USER node
+
 FROM node-build AS web-build
 COPY client/package.json client/pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile

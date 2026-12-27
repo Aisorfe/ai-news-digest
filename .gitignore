@@ -11,4 +11,9 @@ coverage/
 bruno/.env
 bruno/results/
 .pnpm-store/
+__pycache__/
 
+/logs/
+/src/models/article-ranking-encoder/
+/src/models/article-ranking-model.json
+/src/models/article-ranking-ordinal-model.npz

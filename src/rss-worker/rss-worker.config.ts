@@ -17,6 +17,9 @@ export function readRssWorkerConfig(config: Record<string, unknown>) {
     rankingEnabled !== 'false'
   )
     throw new Error('RSS_ARTICLE_RANKING_ENABLED must be true or false');
+  const rankingMode = config.RSS_ARTICLE_RANKING_MODE ?? 'llm';
+  if (rankingMode !== 'llm' && rankingMode !== 'local')
+    throw new Error('RSS_ARTICLE_RANKING_MODE must be llm or local');
   const source = config.SEARCH_SOURCE ?? 'google_news_rss';
   if (typeof source !== 'string' || !source.trim())
     throw new Error('SEARCH_SOURCE must be a non-empty string');
@@ -35,6 +38,7 @@ export function readRssWorkerConfig(config: Record<string, unknown>) {
     SEARCH_SOURCE: source.trim(),
     RSS_ARTICLE_RANKING_ENABLED:
       rankingEnabled === true || rankingEnabled === 'true',
+    RSS_ARTICLE_RANKING_MODE: rankingMode,
     RSS_ARTICLE_RANKING_INTERVAL_MS: integer(
       'RSS_ARTICLE_RANKING_INTERVAL_MS',
       3600000,
@@ -88,6 +92,7 @@ export function rssWorkerSettings(config: {
         'GOOGLE_NEWS_SOCS',
         'RSS_POLL_INTERVAL_MS',
         'RSS_ARTICLE_RANKING_ENABLED',
+        'RSS_ARTICLE_RANKING_MODE',
         'RSS_ARTICLE_RANKING_INTERVAL_MS',
         'RSS_WORKER_BATCH_SIZE',
         'RSS_WORKER_CYCLE_MS',

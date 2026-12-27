@@ -89,8 +89,13 @@ services:
 
   worker:
     <<: *backend
+    image: ai-news-digest-worker:${RSS_ARTICLE_RANKING_MODE:-llm}
+    build:
+      context: .
+      target: worker-${RSS_ARTICLE_RANKING_MODE:-llm}
     environment:
       <<: *backend-environment
+      RSS_ARTICLE_RANKING_MODE: ${RSS_ARTICLE_RANKING_MODE:-llm}
       GOOGLE_NEWS_SOCS: ${GOOGLE_NEWS_SOCS:-}
     volumes:
       - worker_logs:/app/logs

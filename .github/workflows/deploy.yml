@@ -95,11 +95,26 @@ jobs:
         shell: bash
         run: |
           ssh_options=(-i "$HOME/.ssh/deploy_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15)
-          ssh "${ssh_options[@]}" "$VDS_SSH_TARGET" 'cd ~/ai-news-digest && test -r .env.deploy && sudo -n docker compose version'
-          docker image save ai-news-digest-backend:local ai-news-digest-web:latest \
+          scp "${ssh_options[@]}" compose.yaml "$VDS_SSH_TARGET:ai-news-digest/compose.yaml.next"
+          worker_image=$(ssh "${ssh_options[@]}" "$VDS_SSH_TARGET" '
+            cd ~/ai-news-digest &&
+            sudo -n docker compose -f compose.yaml.next --env-file .env.deploy config --images worker
+          ' | grep '^ai-news-digest-worker:')
+          case "$worker_image" in
+            ai-news-digest-worker:llm)
+              docker tag ai-news-digest-backend:local "$worker_image"
+              ;;
+            ai-news-digest-worker:local)
+              docker build --platform linux/amd64 --target worker-local -t "$worker_image" .
+              ;;
+            *)
+              echo "Invalid worker image selected by Compose" >&2
+              exit 1
+              ;;
+          esac
+          docker image save ai-news-digest-backend:local ai-news-digest-web:latest "$worker_image" \
             | gzip -1 \
             | ssh "${ssh_options[@]}" "$VDS_SSH_TARGET" 'bash -o pipefail -c "gzip -dc | sudo -n docker image load"'
-          scp "${ssh_options[@]}" compose.yaml "$VDS_SSH_TARGET:ai-news-digest/compose.yaml.next"
           ssh "${ssh_options[@]}" "$VDS_SSH_TARGET" '
             cd ~/ai-news-digest &&
             sudo -n docker compose -f compose.yaml.next --env-file .env.deploy config -q &&

@@ -35,6 +35,32 @@ API применяет миграции перед запуском. Ворке�
 Команда `docker compose --env-file .env.deploy down` сохраняет именованные тома,
 включая `postgres_data`.
 
+## Локальное ранжирование заголовков
+
+Чтобы включить локальную регрессию с эмбеддингами, задайте в `.env.deploy`:
+
+```dotenv
+RSS_ARTICLE_RANKING_ENABLED=true
+RSS_ARTICLE_RANKING_MODE=local
+```
+
+Пересоберите и пересоздайте воркер командой
+`docker compose --env-file .env.deploy up -d --build worker`. Сборка локального
+образа скачивает файлы энкодера и проверяет их контрольные суммы. В режиме
+`llm` используется стандартный образ. Для новых тем и тем с изменившимися
+критериями локальный режим использует LLM. Поле `source` в журнале
+`topic_article_ranking` показывает фактический источник оценки.
+
+Для запуска вне Docker установите зависимости из
+`src/models/article-ranking-requirements.txt` в отдельную Python-среду. Укажите
+путь к её интерпретатору в `RSS_ARTICLE_RANKING_PYTHON` и подготовьте энкодер
+тем же интерпретатором:
+
+```sh
+python3 -B src/models/article_ranking_runtime.py \
+  --encoder-dir src/models/article-ranking-encoder --download-encoder
+```
+
 ## Проверка на VDS без домена
 
 Укажите в `.env.deploy` на сервере:
